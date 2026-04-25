@@ -1,0 +1,427 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
+import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
+import { PhoneFrame } from "@/routes/index";
+import {
+  STUTTGART_DEFAULT,
+  DEFAULT_MERCHANT_RULE,
+  type CityContext,
+  type GeneratedOffer,
+  type MerchantRule,
+} from "@/lib/context-types";
+import { generateOffer } from "@/server/generate-offer";
+
+export const Route = createFileRoute("/demo")({
+  head: () => ({
+    meta: [
+      { title: "Live demo — City Wallet" },
+      { name: "description", content: "Watch the context layer detect the moment and the AI write a brand-new offer in real time. Then redeem it." },
+      { property: "og:title", content: "City Wallet — Live demo" },
+      { property: "og:description", content: "Context → generated offer → simulated checkout. The full loop." },
+    ],
+  }),
+  component: Demo,
+});
+
+type Stage = "idle" | "notification" | "card" | "checkout" | "scanned" | "done";
+
+function Demo() {
+  const [ctx, setCtx] = useState<CityContext>(STUTTGART_DEFAULT);
+  const [rule] = useState<MerchantRule>(DEFAULT_MERCHANT_RULE);
+  const [offer, setOffer] = useState<GeneratedOffer | null>(null);
+  const [source, setSource] = useState<string>("");
+  const [loading, setLoading] = useState(false);
+  const [stage, setStage] = useState<Stage>("idle");
+
+  const compositeState = useMemo(() => describeState(ctx), [ctx]);
+
+  async function regenerate(next: CityContext = ctx) {
+    setLoading(true);
+    setStage("idle");
+    try {
+      const res = await generateOffer({ data: { context: next, rule } });
+      setOffer(res.offer);
+      setSource(res.source);
+      setStage("notification");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    regenerate(STUTTGART_DEFAULT);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function update<K extends keyof CityContext>(k: K, v: CityContext[K]) {
+    const next = { ...ctx, [k]: v };
+    setCtx(next);
+  }
+
+  function updateMerchant<K extends keyof CityContext["nearbyMerchant"]>(k: K, v: CityContext["nearbyMerchant"][K]) {
+    const next = { ...ctx, nearbyMerchant: { ...ctx.nearbyMerchant, [k]: v } };
+    setCtx(next);
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <SiteHeader />
+      <main className="mx-auto max-w-7xl px-6 py-10">
+        <div className="flex flex-col gap-2">
+          <p className="font-display text-xs font-semibold uppercase tracking-widest text-brand">Module 01 + 02 + 03</p>
+          <h1 className="font-display text-4xl font-semibold tracking-tight text-balance">Mia's lunch break, in real time.</h1>
+          <p className="max-w-2xl text-muted-foreground">Adjust the context on the left. The AI rewrites the offer for the new moment, and you can walk it through redemption on the right.</p>
+        </div>
+
+        <div className="mt-10 grid gap-8 lg:grid-cols-[400px_1fr]">
+          {/* CONTEXT PANEL */}
+          <aside className="space-y-4">
+            <Panel title="Context Sensing Layer" subtitle="Live signals">
+              <div className="grid grid-cols-2 gap-3">
+                <SignalChip icon="🌡" label="Temperature" value={`${ctx.tempC}°C`} />
+                <SignalChip icon="☁" label="Condition" value={ctx.condition} />
+                <SignalChip icon="🕒" label="When" value={`${ctx.weekday} ${String(ctx.hour).padStart(2,"0")}:00`} />
+                <SignalChip icon="📍" label="Distance" value={`${ctx.nearbyMerchant.distanceM}m`} />
+                <SignalChip icon="👣" label="Intent" value={ctx.userIntent} />
+                <SignalChip icon="💳" label="Payone density" value={`${Math.round(ctx.nearbyMerchant.transactionDensity*100)}%`} />
+              </div>
+
+              <div className="mt-4 rounded-lg border border-dashed border-brand/40 bg-brand-soft/30 p-3">
+                <p className="text-[10px] font-semibold uppercase tracking-widest text-brand">Composite state</p>
+                <p className="mt-1 text-sm text-foreground">{compositeState}</p>
+              </div>
+            </Panel>
+
+            <Panel title="Adjust the moment" subtitle="Watch the offer regenerate">
+              <Slider label="Temperature (°C)" min={-5} max={35} value={ctx.tempC} onChange={(v) => update("tempC", v)} />
+              <Slider label="Hour of day" min={6} max={22} value={ctx.hour} onChange={(v) => update("hour", v)} />
+              <Slider
+                label="Transaction density (%)"
+                min={5}
+                max={100}
+                value={Math.round(ctx.nearbyMerchant.transactionDensity * 100)}
+                onChange={(v) => updateMerchant("transactionDensity", v / 100)}
+                hint="Lower = quieter merchant = stronger trigger"
+              />
+              <Select
+                label="Weather"
+                value={ctx.condition}
+                onChange={(v) => update("condition", v as CityContext["condition"])}
+                options={["cold","rain","sunny","warm","snow"]}
+              />
+              <Select
+                label="User intent (on-device)"
+                value={ctx.userIntent}
+                onChange={(v) => update("userIntent", v as CityContext["userIntent"])}
+                options={["browsing","commuting","stationary"]}
+              />
+              <button
+                onClick={() => regenerate()}
+                disabled={loading}
+                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-gradient-brand px-4 py-2.5 text-sm font-semibold text-brand-foreground shadow-elevated transition hover:opacity-95 disabled:opacity-60"
+              >
+                {loading ? "Generating…" : "Regenerate offer"}
+              </button>
+              {source && <p className="mt-2 text-[10px] uppercase tracking-widest text-muted-foreground">source: {source}</p>}
+            </Panel>
+          </aside>
+
+          {/* PHONE + FLOW */}
+          <section className="grid gap-8 lg:grid-cols-[320px_1fr]">
+            <div className="flex justify-center lg:justify-start">
+              <PhoneFrame>
+                <div className="absolute inset-0 flex flex-col bg-gradient-to-b from-[oklch(0.18_0.04_265)] to-[oklch(0.14_0.04_265)] p-4 text-white">
+                  <div className="flex items-center justify-between text-[10px] opacity-80">
+                    <span>{String(ctx.hour).padStart(2,"0")}:47</span>
+                    <span>5G · 84%</span>
+                  </div>
+
+                  {!offer && <div className="mt-24 text-center text-xs opacity-60">Loading context…</div>}
+
+                  {offer && stage === "notification" && (
+                    <NotificationView offer={offer} ctx={ctx} onTap={() => setStage("card")} />
+                  )}
+                  {offer && stage === "card" && (
+                    <OfferCardView offer={offer} ctx={ctx} onAccept={() => setStage("checkout")} onDismiss={() => setStage("idle")} />
+                  )}
+                  {offer && stage === "checkout" && (
+                    <CheckoutView offer={offer} onScanned={() => setStage("scanned")} />
+                  )}
+                  {offer && stage === "scanned" && (
+                    <ScannedView offer={offer} onDone={() => setStage("done")} />
+                  )}
+                  {offer && stage === "done" && (
+                    <DoneView offer={offer} onAgain={() => setStage("notification")} />
+                  )}
+                </div>
+              </PhoneFrame>
+            </div>
+
+            <div className="space-y-4">
+              <Panel title="Generative Offer Engine" subtitle={offer ? `Generated • ${source}` : "Awaiting context"}>
+                {offer ? (
+                  <div className="space-y-3">
+                    <div className="rounded-lg border border-border bg-card p-4">
+                      <div className="flex items-start justify-between">
+                        <div className="font-display text-lg font-semibold leading-snug text-balance">{offer.headline}</div>
+                        <span className="rounded-full bg-success/15 px-2 py-0.5 text-xs font-semibold text-success">−{offer.discountPct}%</span>
+                      </div>
+                      <p className="mt-2 text-sm text-muted-foreground">{offer.body}</p>
+                      <div className="mt-3 flex items-center gap-3 text-xs">
+                        <Tag>{offer.itemName}</Tag>
+                        <Tag>{offer.tone}</Tag>
+                        <Tag>{offer.validForMinutes} min</Tag>
+                        <Tag>€{offer.priceBefore.toFixed(2)} → €{offer.priceAfter.toFixed(2)}</Tag>
+                      </div>
+                    </div>
+                    <div className="rounded-lg border border-dashed border-border bg-secondary/40 p-3">
+                      <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Why this offer, why now</p>
+                      <p className="mt-1 text-sm">{offer.reason}</p>
+                    </div>
+                  </div>
+                ) : <div className="h-32 rounded-lg shimmer" />}
+              </Panel>
+
+              <Panel title="Flow status" subtitle="End-to-end loop">
+                <ol className="space-y-2 text-sm">
+                  <FlowStep done={stage !== "idle"} active={stage === "notification"}>Push notification on lock screen</FlowStep>
+                  <FlowStep done={["card","checkout","scanned","done"].includes(stage)} active={stage === "card"}>Tap → GenUI offer card</FlowStep>
+                  <FlowStep done={["checkout","scanned","done"].includes(stage)} active={stage === "checkout"}>Accept → dynamic QR / token</FlowStep>
+                  <FlowStep done={["scanned","done"].includes(stage)} active={stage === "scanned"}>Merchant scans → POS validated</FlowStep>
+                  <FlowStep done={stage === "done"} active={stage === "done"}>Cashback credited via Payone</FlowStep>
+                </ol>
+              </Panel>
+
+              <Panel title="UX requirements — addressed" subtitle="Where the challenge is won">
+                <div className="grid gap-3 sm:grid-cols-2 text-sm">
+                  <UxItem q="Where?" a="Lock-screen push → in-app card. Highest attention, lowest friction." />
+                  <UxItem q="How does it speak?" a="Tone is generated to match the moment (warm / playful / factual)." />
+                  <UxItem q="First 3 seconds?" a="One emoji, one headline ≤ 7 words, one big discount chip. No scroll." />
+                  <UxItem q="How does it end?" a="Expiry timer, accept → success state, dismiss → quiet (no nag)." />
+                </div>
+              </Panel>
+            </div>
+          </section>
+        </div>
+      </main>
+      <SiteFooter />
+    </div>
+  );
+}
+
+function describeState(c: CityContext) {
+  const weather = c.condition === "cold" || c.condition === "rain" || c.condition === "snow" ? `${c.condition} ${c.tempC}°C` : `${c.condition} ${c.tempC}°C`;
+  const demand = c.nearbyMerchant.transactionDensity < 0.3 ? "unusually low transaction volume" : c.nearbyMerchant.transactionDensity > 0.7 ? "busy merchant" : "normal demand";
+  return `${weather} + ${c.weekday} ${String(c.hour).padStart(2,"0")}:00 + ${demand} at ${c.nearbyMerchant.name} (${c.nearbyMerchant.distanceM}m, user ${c.userIntent})`;
+}
+
+function Panel({ title, subtitle, children }: { title: string; subtitle?: string; children: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl border border-border bg-card p-5 shadow-card">
+      <div className="mb-4 flex items-baseline justify-between gap-3">
+        <h3 className="font-display text-sm font-semibold">{title}</h3>
+        {subtitle && <span className="text-[10px] uppercase tracking-widest text-muted-foreground">{subtitle}</span>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function SignalChip({ icon, label, value }: { icon: string; label: string; value: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2">
+      <span className="text-base">{icon}</span>
+      <div className="min-w-0">
+        <p className="text-[10px] uppercase tracking-widest text-muted-foreground">{label}</p>
+        <p className="truncate text-sm font-medium">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+function Slider({ label, min, max, value, onChange, hint }: { label: string; min: number; max: number; value: number; onChange: (v: number) => void; hint?: string }) {
+  return (
+    <div className="mt-3">
+      <div className="flex justify-between text-xs">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-medium">{value}</span>
+      </div>
+      <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(+e.target.value)} className="mt-1.5 w-full accent-[oklch(0.55_0.22_262)]" />
+      {hint && <p className="text-[10px] text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+function Select({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: string[] }) {
+  return (
+    <div className="mt-3">
+      <div className="flex justify-between text-xs"><span className="text-muted-foreground">{label}</span></div>
+      <select value={value} onChange={(e) => onChange(e.target.value)} className="mt-1.5 w-full rounded-md border border-border bg-background px-3 py-2 text-sm">
+        {options.map((o) => <option key={o} value={o}>{o}</option>)}
+      </select>
+    </div>
+  );
+}
+
+function Tag({ children }: { children: React.ReactNode }) {
+  return <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-xs">{children}</span>;
+}
+
+function FlowStep({ done, active, children }: { done: boolean; active?: boolean; children: React.ReactNode }) {
+  return (
+    <li className="flex items-center gap-3">
+      <span className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold ${done ? "bg-success text-white" : active ? "bg-brand text-white animate-pulse-ring" : "bg-secondary text-muted-foreground"}`}>
+        {done ? "✓" : "•"}
+      </span>
+      <span className={done || active ? "text-foreground" : "text-muted-foreground"}>{children}</span>
+    </li>
+  );
+}
+
+function UxItem({ q, a }: { q: string; a: string }) {
+  return (
+    <div className="rounded-lg border border-border bg-background p-3">
+      <p className="text-[10px] font-semibold uppercase tracking-widest text-brand">{q}</p>
+      <p className="mt-1 text-sm">{a}</p>
+    </div>
+  );
+}
+
+/* === Phone screens === */
+
+function NotificationView({ offer, ctx, onTap }: { offer: GeneratedOffer; ctx: CityContext; onTap: () => void }) {
+  return (
+    <div className="mt-12 space-y-3">
+      <p className="text-center text-[10px] uppercase tracking-widest opacity-50">Tuesday, {String(ctx.hour).padStart(2,"0")}:47</p>
+      <button onClick={onTap} className="w-full rounded-2xl bg-white/10 p-4 text-left backdrop-blur-md ring-1 ring-white/20 animate-float-up">
+        <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest opacity-70">
+          <span className="h-1.5 w-1.5 rounded-full bg-[oklch(0.7_0.17_158)]" /> City Wallet · now
+        </div>
+        <div className="mt-2 flex items-start gap-3">
+          <div className="text-2xl">{offer.emoji}</div>
+          <div className="min-w-0">
+            <p className="font-display text-sm font-semibold leading-tight">{offer.headline}</p>
+            <p className="mt-1 text-[11px] opacity-70">{ctx.nearbyMerchant.name} · {ctx.nearbyMerchant.distanceM}m · −{offer.discountPct}%</p>
+          </div>
+        </div>
+      </button>
+      <p className="text-center text-[10px] opacity-50">Tap to open</p>
+    </div>
+  );
+}
+
+function OfferCardView({ offer, ctx, onAccept, onDismiss }: { offer: GeneratedOffer; ctx: CityContext; onAccept: () => void; onDismiss: () => void }) {
+  return (
+    <div className="mt-6 flex h-full flex-col animate-float-up">
+      <div className="flex items-center justify-between text-[10px] opacity-60">
+        <button onClick={onDismiss}>← Dismiss</button>
+        <span>Valid {offer.validForMinutes} min</span>
+      </div>
+      <div className="mt-4 rounded-2xl bg-white/10 p-4 ring-1 ring-white/20">
+        <div className="flex items-start justify-between">
+          <div className="text-4xl">{offer.emoji}</div>
+          <span className="rounded-full bg-[oklch(0.7_0.17_158)]/30 px-2.5 py-1 text-[11px] font-semibold text-[oklch(0.85_0.17_158)]">−{offer.discountPct}%</span>
+        </div>
+        <p className="mt-3 font-display text-xl font-semibold leading-tight">{offer.headline}</p>
+        <p className="mt-2 text-xs opacity-80">{offer.body}</p>
+
+        <div className="mt-4 grid grid-cols-2 gap-2 text-[11px]">
+          <Mini k="Where" v={`${ctx.nearbyMerchant.name} · ${ctx.nearbyMerchant.distanceM}m`} />
+          <Mini k="Item" v={offer.itemName} />
+          <Mini k="Was" v={`€${offer.priceBefore.toFixed(2)}`} />
+          <Mini k="Now" v={`€${offer.priceAfter.toFixed(2)}`} highlight />
+        </div>
+
+        <p className="mt-3 text-[10px] opacity-60">{offer.reason}</p>
+      </div>
+
+      <button onClick={onAccept} className="mt-auto w-full rounded-xl bg-white py-3 text-sm font-semibold text-[oklch(0.18_0.04_265)] shadow-elevated">
+        {offer.cta}
+      </button>
+      <button onClick={onDismiss} className="mt-2 w-full py-2 text-[11px] opacity-60">Not now</button>
+    </div>
+  );
+}
+
+function Mini({ k, v, highlight }: { k: string; v: string; highlight?: boolean }) {
+  return (
+    <div className={`rounded-md p-2 ${highlight ? "bg-[oklch(0.7_0.17_158)]/20" : "bg-white/5"}`}>
+      <p className="text-[9px] uppercase tracking-widest opacity-60">{k}</p>
+      <p className="font-medium">{v}</p>
+    </div>
+  );
+}
+
+function CheckoutView({ offer, onScanned }: { offer: GeneratedOffer; onScanned: () => void }) {
+  // Generate a deterministic-ish token
+  const token = useMemo(() => `CW-${Math.random().toString(36).slice(2, 8).toUpperCase()}`, []);
+  return (
+    <div className="mt-6 flex h-full flex-col items-center text-center animate-float-up">
+      <p className="text-[10px] uppercase tracking-widest opacity-60">Show at counter</p>
+      <p className="mt-2 font-display text-lg font-semibold">{offer.itemName} · −{offer.discountPct}%</p>
+
+      <div className="mt-5 rounded-2xl bg-white p-4 shadow-elevated">
+        <QrSquare seed={token} />
+        <p className="mt-2 font-mono text-xs text-[oklch(0.18_0.04_265)]">{token}</p>
+      </div>
+
+      <p className="mt-4 text-[11px] opacity-70">Token signed locally · 1 use · valid {offer.validForMinutes} min</p>
+      <button onClick={onScanned} className="mt-auto w-full rounded-xl bg-white py-3 text-sm font-semibold text-[oklch(0.18_0.04_265)]">
+        Simulate merchant scan
+      </button>
+    </div>
+  );
+}
+
+function ScannedView({ offer, onDone }: { offer: GeneratedOffer; onDone: () => void }) {
+  useEffect(() => { const t = setTimeout(onDone, 1400); return () => clearTimeout(t); }, [onDone]);
+  return (
+    <div className="mt-24 flex flex-col items-center text-center animate-float-up">
+      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[oklch(0.7_0.17_158)] text-2xl text-white animate-pulse-ring">✓</div>
+      <p className="mt-4 font-display text-lg font-semibold">Validated at POS</p>
+      <p className="mt-1 text-xs opacity-70">{offer.itemName} · €{offer.priceAfter.toFixed(2)}</p>
+    </div>
+  );
+}
+
+function DoneView({ offer, onAgain }: { offer: GeneratedOffer; onAgain: () => void }) {
+  const cashback = +(offer.priceBefore - offer.priceAfter).toFixed(2);
+  return (
+    <div className="mt-12 flex h-full flex-col text-center animate-float-up">
+      <p className="text-[10px] uppercase tracking-widest opacity-60">All done</p>
+      <p className="mt-2 font-display text-2xl font-semibold leading-tight">Enjoy, Mia ☕</p>
+
+      <div className="mt-5 rounded-2xl bg-white/10 p-4 ring-1 ring-white/20">
+        <p className="text-[10px] uppercase tracking-widest opacity-60">Cashback via Payone</p>
+        <p className="mt-1 font-display text-3xl font-semibold">+€{cashback.toFixed(2)}</p>
+        <p className="mt-1 text-[11px] opacity-70">Credited to your Sparkasse account in seconds</p>
+      </div>
+
+      <p className="mt-5 text-[11px] opacity-60">Movement data stayed on this device. Only an abstract intent signal reached the server.</p>
+      <button onClick={onAgain} className="mt-auto w-full rounded-xl bg-white/10 py-3 text-sm font-semibold ring-1 ring-white/20">Run the loop again</button>
+    </div>
+  );
+}
+
+function QrSquare({ seed }: { seed: string }) {
+  // Deterministic 9x9 dot grid based on seed
+  const cells = useMemo(() => {
+    const arr: boolean[] = [];
+    let h = 0;
+    for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) | 0;
+    for (let i = 0; i < 81; i++) {
+      h = (h * 1103515245 + 12345) | 0;
+      arr.push(((h >> 16) & 1) === 1);
+    }
+    // force corner anchors
+    [0,1,2,9,10,11,18,19,20, 6,7,8,15,16,17,24,25,26, 54,55,56,63,64,65,72,73,74].forEach(i => arr[i] = true);
+    return arr;
+  }, [seed]);
+  return (
+    <div className="grid h-36 w-36 grid-cols-9 gap-[2px]">
+      {cells.map((on, i) => (
+        <div key={i} className={on ? "bg-[oklch(0.18_0.04_265)]" : "bg-transparent"} />
+      ))}
+    </div>
+  );
+}
