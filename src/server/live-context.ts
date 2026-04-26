@@ -1,5 +1,23 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { CityContext, NearbyMerchant, WeatherCondition } from "@/lib/context-types";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
+
+async function logServerEvent(
+  level: "info" | "warn" | "error",
+  message: string,
+  details?: Record<string, unknown>
+) {
+  try {
+    await supabaseAdmin.from("event_logs").insert({
+      source: "live-context",
+      level,
+      message: message.slice(0, 1000),
+      details: (details ?? null) as never,
+    });
+  } catch (e) {
+    console.error("[live-context] logEvent failed", e);
+  }
+}
 
 function mapWeatherCode(code: number, tempC: number): WeatherCondition {
   // Open-Meteo WMO weather codes
@@ -51,7 +69,12 @@ async function fetchNearbyMerchants(
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: "data=" + encodeURIComponent(query),
     });
-    if (!r.ok) return { merchants: [], error: `Overpass API responded ${r.status}` };
+    if (!r.ok) {
+      await logServerEvent("warn", `Overpass API responded ${r.status}`, {
+        lat, lon, radiusM, status: r.status,
+      });
+      return { merchants: [], error: `Overpass API responded ${r.status}` };
+    }
     const j = await r.json();
     const elems: any[] = j.elements ?? [];
     const list: NearbyMerchant[] = elems
@@ -73,6 +96,10 @@ async function fetchNearbyMerchants(
     return { merchants: list };
   } catch (e) {
     console.error("overpass fetch failed", e);
+    await logServerEvent("error", "Overpass fetch threw", {
+      error: e instanceof Error ? e.message : String(e),
+      lat, lon, radiusM,
+    });
     return { merchants: [], error: e instanceof Error ? e.message : "Network error contacting OpenStreetMap" };
   }
 }
