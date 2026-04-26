@@ -21,17 +21,17 @@ function Index() {
         {/* HERO */}
         <section className="relative overflow-hidden">
           <div className="absolute inset-0 bg-gradient-glow" aria-hidden />
-          <div className="relative mx-auto grid max-w-7xl gap-12 px-6 py-20 lg:grid-cols-2 lg:py-28">
+          <div className="relative mx-auto grid max-w-7xl gap-12 px-4 py-14 sm:px-6 sm:py-20 lg:grid-cols-2 lg:py-28">
             <div className="flex flex-col justify-center">
               <div className="mb-6 inline-flex w-fit items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground shadow-card">
                 <span className="h-2 w-2 rounded-full bg-success animate-pulse-ring" />
                 MIT Hackathon · Challenge 01 · DSV-Gruppe
               </div>
-              <h1 className="font-display text-5xl font-semibold tracking-tight text-balance lg:text-7xl">
+              <h1 className="font-display text-4xl font-semibold tracking-tight text-balance sm:text-5xl lg:text-7xl">
                 The wallet that knows{" "}
                 <span className="bg-gradient-brand bg-clip-text text-transparent">the moment.</span>
               </h1>
-              <p className="mt-6 max-w-xl text-lg text-muted-foreground">
+              <p className="mt-6 max-w-xl text-base text-muted-foreground sm:text-lg">
                 It's 11°C. Mia has twelve minutes. A café 80 metres away just brewed a fresh batch and is unusually quiet.
                 <span className="text-foreground"> City Wallet generates the offer that already should have existed</span> — written, priced and delivered in the next three seconds.
               </p>
@@ -52,6 +52,7 @@ function Index() {
 
             {/* Phone preview */}
             <div className="relative flex items-center justify-center">
+              <div className="origin-center scale-90 sm:scale-100">
               <PhoneFrame>
                 <div className="absolute inset-0 bg-gradient-to-b from-[oklch(0.18_0.04_265)] via-[oklch(0.22_0.05_265)] to-[oklch(0.16_0.04_265)] p-5 text-white">
                   <div className="flex items-center justify-between text-[10px] opacity-80">
@@ -75,6 +76,7 @@ function Index() {
                   </div>
                 </div>
               </PhoneFrame>
+              </div>
             </div>
           </div>
         </section>
