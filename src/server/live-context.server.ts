@@ -1,4 +1,3 @@
-import { createServerFn } from "@tanstack/react-start";
 import type { CityContext, NearbyMerchant, WeatherCondition } from "@/lib/context-types";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { OfferSignal } from "@/server/offers";
@@ -455,7 +454,3 @@ export async function computeLiveContext(data: LiveContextInput): Promise<LiveCo
       requestStatus,
     };
 }
-
-export const fetchLiveContext = createServerFn({ method: "POST" })
-  .inputValidator((d: LiveContextInput) => d)
-  .handler(async ({ data }) => computeLiveContext(data));
