@@ -366,8 +366,10 @@ export async function computeLiveContext(data: LiveContextInput): Promise<LiveCo
 
     // 1) Live weather (no API key needed)
     const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`;
-    // 2) Reverse geocode for city name
-    const geoUrl = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=14`;
+    // 2) Reverse geocode for city name. `accept-language=en` forces the
+    // service to return Latin/English place names instead of the local
+    // script (e.g. "Bahawalpur" instead of "ضلع بہاولپور").
+    const geoUrl = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=14&accept-language=en`;
 
     let tempC = 14;
     let code = 1;
@@ -396,12 +398,26 @@ export async function computeLiveContext(data: LiveContextInput): Promise<LiveCo
     let locality: string | undefined;
     if (allowLocation) {
       try {
-        const r = await fetch(geoUrl, { headers: { "User-Agent": "CityWallet-Demo/1.0" } });
+        const r = await fetch(geoUrl, {
+          headers: {
+            "User-Agent": "CityWallet-Demo/1.0",
+            // Belt-and-suspenders: also send the HTTP Accept-Language
+            // header so Nominatim returns English names regardless of
+            // server locale.
+            "Accept-Language": "en",
+          },
+        });
         if (r.ok) {
           const j = await r.json();
           const a = j.address ?? {};
-          city = a.city || a.town || a.village || a.municipality || a.county || city;
-          locality = a.suburb || a.neighbourhood || a.quarter || a.city_district;
+          // Pick a name and strip any non-Latin characters as a final
+          // safety net (some Nominatim entries mix scripts).
+          const rawCity =
+            a.city || a.town || a.village || a.municipality || a.county || city;
+          const rawLocality =
+            a.suburb || a.neighbourhood || a.quarter || a.city_district;
+          city = toLatin(rawCity) || city;
+          locality = rawLocality ? toLatin(rawLocality) || undefined : undefined;
           requestStatus.geocoding = "ran";
         } else {
           requestStatus.geocoding = "failed";
