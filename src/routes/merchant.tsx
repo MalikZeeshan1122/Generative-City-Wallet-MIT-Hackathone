@@ -1,6 +1,7 @@
 import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
+import jsPDF from "jspdf";
 import {
   STUTTGART_DEFAULT,
   type CityContext,
@@ -15,14 +16,44 @@ type SearchParams = {
   city?: string;
   locality?: string;
   privacy?: string;
+  // surfaced for validation banner
+  __invalid?: { reason: string; raw: Record<string, unknown> };
 };
 
 export const Route = createFileRoute("/merchant")({
-  validateSearch: (search: Record<string, unknown>): SearchParams => ({
-    city: typeof search.city === "string" ? search.city : undefined,
-    locality: typeof search.locality === "string" ? search.locality : undefined,
-    privacy: typeof search.privacy === "string" ? search.privacy : undefined,
-  }),
+  validateSearch: (search: Record<string, unknown>): SearchParams => {
+    const cityRaw = search.city;
+    const localityRaw = search.locality;
+    const privacyRaw = search.privacy;
+    const hasShareIntent = "city" in search || "locality" in search || "privacy" in search;
+
+    let invalidReason = "";
+
+    const city = typeof cityRaw === "string" && cityRaw.trim() ? cityRaw.trim() : undefined;
+    const locality = typeof localityRaw === "string" && localityRaw.trim() ? localityRaw.trim() : undefined;
+
+    let privacy: string | undefined;
+    if (privacyRaw === undefined) {
+      privacy = undefined;
+    } else if (privacyRaw === "1" || privacyRaw === "0") {
+      privacy = privacyRaw;
+    } else {
+      invalidReason = `The "privacy" flag must be 1 or 0 — got "${String(privacyRaw)}".`;
+    }
+
+    if (!invalidReason && hasShareIntent && !city && !locality) {
+      invalidReason = "The share link is missing both city and locality.";
+    }
+
+    return {
+      city,
+      locality,
+      privacy,
+      __invalid: invalidReason
+        ? { reason: invalidReason, raw: { city: cityRaw, locality: localityRaw, privacy: privacyRaw } }
+        : undefined,
+    };
+  },
   head: () => ({
     meta: [
       { title: "Merchant view — City Wallet" },
