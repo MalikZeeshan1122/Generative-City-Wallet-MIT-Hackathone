@@ -745,6 +745,58 @@ function Merchant() {
     log("ok", "Recovered to live flow · invalid share params discarded.");
   }
 
+  /* ===== Share the current offer (Web Share API + clipboard fallback) ===== */
+  const [offerShared, setOfferShared] = useState(false);
+  function buildOfferShareText(o: GeneratedOffer): string {
+    const url = buildShareUrl();
+    return [
+      `${o.emoji} ${o.headline}`,
+      o.body,
+      `−${o.discountPct}% on ${o.itemName} · €${o.priceBefore.toFixed(2)} → €${o.priceAfter.toFixed(2)}`,
+      `Why now: ${o.reason}`,
+      `At ${ctx.nearbyMerchant.name}, ${ctx.city} · valid ${o.validForMinutes} min`,
+      `Open: ${url}`,
+    ].join("\n");
+  }
+  async function shareCurrentOffer() {
+    if (!offer) {
+      toast.warning("No offer to share yet.");
+      return;
+    }
+    const text = buildOfferShareText(offer);
+    const url = buildShareUrl();
+    const sharePayload: ShareData = {
+      title: `City Wallet · ${ctx.nearbyMerchant.name}`,
+      text,
+      url,
+    };
+    // Native share sheet
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share(sharePayload);
+        log("ok", "Offer shared via native share sheet.");
+        setOfferShared(true);
+        setTimeout(() => setOfferShared(false), 2000);
+        return;
+      } catch (e: any) {
+        // User cancelled — not an error worth surfacing.
+        if (e?.name === "AbortError") return;
+        log("warn", `Native share failed, falling back to clipboard: ${e?.message ?? "unknown"}`);
+      }
+    }
+    // Clipboard fallback
+    try {
+      await navigator.clipboard.writeText(text);
+      setOfferShared(true);
+      log("ok", "Offer copied to clipboard (no native share sheet available).");
+      toast.success("Offer copied", { description: "Paste it into any chat or email." });
+      setTimeout(() => setOfferShared(false), 2000);
+    } catch (e: any) {
+      log("error", `Could not copy offer: ${e?.message ?? "unknown"}`);
+      toast.error("Couldn't share offer", { description: "Clipboard access was blocked." });
+    }
+  }
+
   /* ===== PDF export of the current offer ===== */
   async function exportOfferPdf() {
     if (!offer) {
