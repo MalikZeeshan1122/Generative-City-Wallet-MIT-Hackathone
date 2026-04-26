@@ -2102,3 +2102,291 @@ function BarChart() {
     </div>
   );
 }
+
+/* === Error summary panel (validation + server-call failures) === */
+
+function failureBadgeCls(source: FailureSource): string {
+  switch (source) {
+    case "validation":
+      return "bg-warning/15 text-[oklch(0.45_0.16_75)]";
+    case "geolocation":
+      return "bg-brand-soft text-brand";
+    case "merchants":
+    case "live-context":
+      return "bg-secondary text-foreground";
+    case "offer-generation":
+      return "bg-destructive/15 text-destructive";
+  }
+}
+
+function ErrorSummaryPanel({
+  failures,
+  onDismiss,
+  onClearAll,
+}: {
+  failures: Failure[];
+  onDismiss: (id: number) => void;
+  onClearAll: () => void;
+}) {
+  if (failures.length === 0) return null;
+  return (
+    <section
+      role="region"
+      aria-label="Recent failures"
+      className="mt-6 rounded-2xl border border-destructive/30 bg-destructive/5 p-4 shadow-card"
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-destructive/15 text-destructive">
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.4">
+              <path d="M12 9v4m0 4h.01M10.3 3.86l-8.4 14.5A2 2 0 003.6 21h16.8a2 2 0 001.7-2.64L13.7 3.86a2 2 0 00-3.4 0z" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <h2 className="font-display text-sm font-semibold text-destructive">
+            Recent issues ({failures.length})
+          </h2>
+        </div>
+        <button
+          onClick={onClearAll}
+          className="rounded-md border border-border bg-background px-2 py-1 text-[11px]"
+        >
+          Clear all
+        </button>
+      </div>
+      <ul className="mt-3 space-y-2">
+        {failures.map((f) => (
+          <li
+            key={f.id}
+            className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-background p-3 text-xs"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest ${failureBadgeCls(f.source)}`}
+                >
+                  {f.source.replace("-", " ")}
+                </span>
+                <span className="text-[11px] text-muted-foreground">
+                  {new Date(f.ts).toLocaleTimeString()}
+                </span>
+              </div>
+              <p className="mt-1 break-words text-foreground">{f.message}</p>
+            </div>
+            <div className="flex shrink-0 gap-1.5">
+              {f.retry && (
+                <button
+                  onClick={() => f.retry?.()}
+                  className="rounded-md bg-gradient-brand px-2.5 py-1 text-[11px] font-semibold text-brand-foreground"
+                >
+                  Retry
+                </button>
+              )}
+              <button
+                onClick={() => onDismiss(f.id)}
+                className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px]"
+                aria-label="Dismiss this failure"
+              >
+                Dismiss
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/* === Offer history & versioning === */
+
+function diffBetween(a: OfferHistoryEntry, b: OfferHistoryEntry): string[] {
+  const diffs: string[] = [];
+  if (a.offer.headline !== b.offer.headline) diffs.push("headline");
+  if (a.offer.body !== b.offer.body) diffs.push("body");
+  if (a.offer.discountPct !== b.offer.discountPct)
+    diffs.push(`discount (${a.offer.discountPct}% → ${b.offer.discountPct}%)`);
+  if (a.offer.itemName !== b.offer.itemName)
+    diffs.push(`item (${a.offer.itemName} → ${b.offer.itemName})`);
+  if (a.offer.tone !== b.offer.tone) diffs.push(`tone (${a.offer.tone} → ${b.offer.tone})`);
+  if (a.offer.priceAfter !== b.offer.priceAfter)
+    diffs.push(`price (€${a.offer.priceAfter.toFixed(2)} → €${b.offer.priceAfter.toFixed(2)})`);
+  if (a.merchantName !== b.merchantName)
+    diffs.push(`merchant (${a.merchantName} → ${b.merchantName})`);
+  if (a.rule.maxDiscountPct !== b.rule.maxDiscountPct)
+    diffs.push(`max-discount rule (${a.rule.maxDiscountPct}% → ${b.rule.maxDiscountPct}%)`);
+  if (a.rule.goal !== b.rule.goal) diffs.push("goal");
+  return diffs;
+}
+
+function OfferHistoryPanel({
+  history,
+  compareIds,
+  onToggleCompare,
+  onClear,
+  onShare,
+}: {
+  history: OfferHistoryEntry[];
+  compareIds: [number?, number?];
+  onToggleCompare: (id: number) => void;
+  onClear: () => void;
+  onShare: (o: GeneratedOffer) => void;
+}) {
+  const [a, b] = compareIds;
+  const left = a ? history.find((h) => h.id === a) : undefined;
+  const right = b ? history.find((h) => h.id === b) : undefined;
+  const diffs = left && right ? diffBetween(left, right) : [];
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
+      <div className="flex items-baseline justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-semibold">Offer history</h2>
+          <p className="text-xs text-muted-foreground">
+            Every regeneration is versioned in this session. Pick two to compare.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] uppercase tracking-widest text-muted-foreground">
+            {history.length} {history.length === 1 ? "version" : "versions"}
+          </span>
+          {history.length > 0 && (
+            <button onClick={onClear} className="rounded-md border border-border px-2 py-0.5 text-[11px]">
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
+      {history.length === 0 ? (
+        <p className="mt-4 rounded-lg border border-dashed border-border bg-secondary/40 p-4 text-sm text-muted-foreground">
+          No history yet — regenerate an offer to start versioning.
+        </p>
+      ) : (
+        <>
+          {/* Comparison panel */}
+          {(left || right) && (
+            <div className="mt-4 grid gap-3 rounded-xl border border-brand/30 bg-brand-soft/30 p-3 sm:grid-cols-2">
+              <CompareColumn entry={left} label="A" />
+              <CompareColumn entry={right} label="B" />
+              {left && right && (
+                <div className="sm:col-span-2">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-brand">Differences</p>
+                  {diffs.length === 0 ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Identical offer payloads — only generation timestamps differ.
+                    </p>
+                  ) : (
+                    <ul className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                      {diffs.map((d) => (
+                        <li
+                          key={d}
+                          className="rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[oklch(0.45_0.16_75)]"
+                        >
+                          {d}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* History list */}
+          <ul className="mt-4 max-h-96 overflow-y-auto divide-y divide-border rounded-lg border border-border">
+            {history.map((h, idx) => {
+              const selected = h.id === a || h.id === b;
+              const slot = h.id === a ? "A" : h.id === b ? "B" : null;
+              return (
+                <li key={h.id} className={`flex items-start gap-3 p-3 ${selected ? "bg-brand-soft/30" : ""}`}>
+                  <div className="flex shrink-0 flex-col items-center gap-1">
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                      v{history.length - idx}
+                    </span>
+                    {slot && (
+                      <span className="rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-bold text-brand-foreground">
+                        {slot}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      <span className="mr-1">{h.offer.emoji}</span>
+                      {h.offer.headline}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      −{h.offer.discountPct}% on {h.offer.itemName} · {h.merchantName} ·{" "}
+                      {new Date(h.ts).toLocaleTimeString()} · {h.source}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <button
+                      onClick={() => onToggleCompare(h.id)}
+                      aria-pressed={selected}
+                      className={`rounded-md px-2 py-1 text-[11px] ${
+                        selected
+                          ? "bg-brand text-brand-foreground"
+                          : "border border-border bg-background"
+                      }`}
+                    >
+                      {selected ? `Pinned ${slot}` : "Compare"}
+                    </button>
+                    <button
+                      onClick={() => onShare(h.offer)}
+                      className="rounded-md border border-border bg-background px-2 py-1 text-[11px]"
+                      aria-label="Share this version"
+                    >
+                      Share
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CompareColumn({ entry, label }: { entry?: OfferHistoryEntry; label: "A" | "B" }) {
+  return (
+    <div className="rounded-lg border border-border bg-background p-3">
+      <div className="flex items-baseline justify-between">
+        <span className="rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-bold text-brand-foreground">
+          {label}
+        </span>
+        {entry && (
+          <span className="text-[10px] text-muted-foreground">
+            {new Date(entry.ts).toLocaleTimeString()}
+          </span>
+        )}
+      </div>
+      {entry ? (
+        <div className="mt-2">
+          <p className="text-sm font-semibold">
+            {entry.offer.emoji} {entry.offer.headline}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">{entry.offer.body}</p>
+          <div className="mt-2 flex flex-wrap gap-1 text-[10px]">
+            <span className="rounded-full bg-success/15 px-1.5 py-0.5 font-semibold text-success">
+              −{entry.offer.discountPct}%
+            </span>
+            <span className="rounded-full border border-border bg-background px-1.5 py-0.5">
+              {entry.offer.itemName}
+            </span>
+            <span className="rounded-full border border-border bg-background px-1.5 py-0.5">
+              {entry.merchantName}
+            </span>
+            <span className="rounded-full border border-border bg-background px-1.5 py-0.5">
+              €{entry.offer.priceAfter.toFixed(2)}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          Click <b>Compare</b> on a history row to pin it as <b>{label}</b>.
+        </p>
+      )}
+    </div>
+  );
+}
