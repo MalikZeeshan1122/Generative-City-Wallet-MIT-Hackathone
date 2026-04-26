@@ -13,6 +13,7 @@ import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as MerchantRouteImport } from './routes/merchant'
 import { Route as DemoRouteImport } from './routes/demo'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApiHealthRouteImport } from './routes/api/health'
 
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
@@ -34,18 +35,25 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/demo': typeof DemoRoute
   '/merchant': typeof MerchantRoute
   '/privacy': typeof PrivacyRoute
+  '/api/health': typeof ApiHealthRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/demo': typeof DemoRoute
   '/merchant': typeof MerchantRoute
   '/privacy': typeof PrivacyRoute
+  '/api/health': typeof ApiHealthRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -53,13 +61,14 @@ export interface FileRoutesById {
   '/demo': typeof DemoRoute
   '/merchant': typeof MerchantRoute
   '/privacy': typeof PrivacyRoute
+  '/api/health': typeof ApiHealthRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/demo' | '/merchant' | '/privacy'
+  fullPaths: '/' | '/demo' | '/merchant' | '/privacy' | '/api/health'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/demo' | '/merchant' | '/privacy'
-  id: '__root__' | '/' | '/demo' | '/merchant' | '/privacy'
+  to: '/' | '/demo' | '/merchant' | '/privacy' | '/api/health'
+  id: '__root__' | '/' | '/demo' | '/merchant' | '/privacy' | '/api/health'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -67,6 +76,7 @@ export interface RootRouteChildren {
   DemoRoute: typeof DemoRoute
   MerchantRoute: typeof MerchantRoute
   PrivacyRoute: typeof PrivacyRoute
+  ApiHealthRoute: typeof ApiHealthRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -99,6 +109,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -107,6 +124,7 @@ const rootRouteChildren: RootRouteChildren = {
   DemoRoute: DemoRoute,
   MerchantRoute: MerchantRoute,
   PrivacyRoute: PrivacyRoute,
+  ApiHealthRoute: ApiHealthRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

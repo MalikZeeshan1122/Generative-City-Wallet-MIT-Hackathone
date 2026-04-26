@@ -111,6 +111,27 @@ type MerchantsStatus = "idle" | "loading" | "ready" | "empty" | "failed" | "synt
 type LogLevel = "info" | "ok" | "warn" | "error";
 type LogEntry = { id: number; ts: number; level: LogLevel; msg: string };
 
+/* ===== Offer history + error tracking types ===== */
+type OfferHistoryEntry = {
+  id: number;
+  ts: number;
+  offer: GeneratedOffer;
+  source: string;
+  merchantName: string;
+  merchantCategory: string;
+  city: string;
+  rule: MerchantRule;
+};
+
+type FailureSource = "validation" | "offer-generation" | "live-context" | "merchants" | "geolocation";
+type Failure = {
+  id: number;
+  ts: number;
+  source: FailureSource;
+  message: string;
+  retry?: () => void;
+};
+
 const RADIUS_PRESETS = [100, 300, 800, 1500] as const;
 
 const SYNTHETIC_NAMES = [
@@ -293,6 +314,7 @@ function Merchant() {
     }
     setFieldErrors(errs);
     log("error", `Validation failed · ${Object.values(errs).join(" · ")}`);
+    pushFailure("validation", `Rules form: ${Object.values(errs).join(" · ")}`);
     return false;
   }
 
@@ -306,6 +328,7 @@ function Merchant() {
     }
     setPlaceErrors(errs);
     log("error", `Place validation failed · ${Object.values(errs).join(" · ")}`);
+    pushFailure("validation", `Place editor: ${Object.values(errs).join(" · ")}`);
     return false;
   }
 
@@ -321,6 +344,58 @@ function Merchant() {
   }
   function clearLogs() {
     setLogs([]);
+  }
+
+  /* ===== Offer history (per session, in-memory) ===== */
+  const [history, setHistory] = useState<OfferHistoryEntry[]>([]);
+  const historyIdRef = useRef(0);
+  const [compareIds, setCompareIds] = useState<[number?, number?]>([]);
+
+  function pushHistoryEntry(o: GeneratedOffer, source: string, atCtx: CityContext, atRule: MerchantRule) {
+    historyIdRef.current += 1;
+    const entry: OfferHistoryEntry = {
+      id: historyIdRef.current,
+      ts: Date.now(),
+      offer: o,
+      source,
+      merchantName: atCtx.nearbyMerchant.name,
+      merchantCategory: atCtx.nearbyMerchant.category,
+      city: atCtx.city,
+      rule: { ...atRule },
+    };
+    setHistory((prev) => [entry, ...prev].slice(0, 25));
+  }
+  function clearHistory() {
+    setHistory([]);
+    setCompareIds([]);
+    log("info", "Cleared offer history.");
+  }
+  function toggleCompare(id: number) {
+    setCompareIds(([a, b]) => {
+      if (a === id) return [b, undefined];
+      if (b === id) return [a, undefined];
+      if (a === undefined) return [id, b];
+      if (b === undefined) return [a, id];
+      // Both filled — replace the older slot.
+      return [b, id];
+    });
+  }
+
+  /* ===== Failure aggregator (validation + server-call) ===== */
+  const [failures, setFailures] = useState<Failure[]>([]);
+  const failureIdRef = useRef(0);
+  function pushFailure(source: FailureSource, message: string, retry?: () => void) {
+    failureIdRef.current += 1;
+    setFailures((prev) => [
+      { id: failureIdRef.current, ts: Date.now(), source, message, retry },
+      ...prev,
+    ].slice(0, 12));
+  }
+  function dismissFailure(id: number) {
+    setFailures((prev) => prev.filter((f) => f.id !== id));
+  }
+  function clearFailures() {
+    setFailures([]);
   }
 
   // Last successful coords (kept ONLY in memory, only when privacyMode = false) — used for retry
@@ -341,6 +416,7 @@ function Merchant() {
       const res = await generateOffer({ data: { context: next, rule } });
       setOffer(res.offer);
       setOfferSource(res.source);
+      pushHistoryEntry(res.offer, res.source, next, rule);
       log("ok", `Offer generated · source: ${res.source} · −${res.offer.discountPct}% on ${res.offer.itemName}`);
       if (res.source !== "ai") {
         // Non-AI source = some kind of fallback — surface it for diagnosis.
@@ -349,6 +425,11 @@ function Merchant() {
           merchant: next.nearbyMerchant?.name,
           source: res.source,
         });
+        pushFailure(
+          "offer-generation",
+          `AI fallback used (source: ${res.source}). Showing deterministic offer.`,
+          () => generateForContext(next)
+        );
       }
     } catch (e: any) {
       const msg = e?.message ?? "unknown error";
@@ -357,6 +438,7 @@ function Merchant() {
         error: msg, city: next.city,
       });
       toast.error("Couldn't generate offer", { description: msg });
+      pushFailure("offer-generation", msg, () => generateForContext(next));
     } finally {
       setOfferLoading(false);
     }
@@ -483,6 +565,7 @@ function Merchant() {
             setMerchants([]);
             setMerchantsError(res.merchantsError);
             setMerchantsStatus("failed");
+            pushFailure("merchants", res.merchantsError, retryMerchants);
           } else if (res.merchants.length === 0) {
             log("warn", `No merchants found within ${radius}m.`);
             setMerchants([]);
@@ -502,6 +585,7 @@ function Merchant() {
           setMerchantsStatus("failed");
           setMerchantsError(msg);
           log("error", `Live context fetch failed: ${msg}`);
+          pushFailure("live-context", msg, confirmLocation);
         }
       },
       (err) => {
@@ -509,6 +593,7 @@ function Merchant() {
           setLocStatus("denied");
           log("warn", "User denied location permission.");
           fireAndForgetLog("warn", "geolocation", "Permission denied", { code: err.code });
+          pushFailure("geolocation", "Permission denied — type your city manually or re-allow in browser settings.", startLocation);
         } else {
           const friendly =
             err.code === err.TIMEOUT
@@ -522,6 +607,7 @@ function Merchant() {
           fireAndForgetLog("error", "geolocation", `Geolocation error code ${err.code}`, {
             code: err.code, message: err.message,
           });
+          pushFailure("geolocation", friendly, confirmLocation);
         }
       },
       { enableHighAccuracy: false, timeout: 30000, maximumAge: 5 * 60_000 }
@@ -549,6 +635,7 @@ function Merchant() {
         setMerchantsError(res.merchantsError);
         setMerchantsStatus("failed");
         log("error", `Retry failed: ${res.merchantsError}`);
+        pushFailure("merchants", res.merchantsError, retryMerchants);
       } else if (res.merchants.length === 0) {
         setMerchants([]);
         setMerchantsStatus("empty");
@@ -563,6 +650,7 @@ function Merchant() {
       setMerchantsError(e?.message ?? "Retry failed");
       setMerchantsStatus("failed");
       log("error", `Retry exception: ${e?.message ?? "unknown"}`);
+      pushFailure("merchants", e?.message ?? "Retry failed", retryMerchants);
     }
   }
 
@@ -655,6 +743,58 @@ function Merchant() {
       window.history.replaceState({}, "", "/merchant");
     }
     log("ok", "Recovered to live flow · invalid share params discarded.");
+  }
+
+  /* ===== Share the current offer (Web Share API + clipboard fallback) ===== */
+  const [offerShared, setOfferShared] = useState(false);
+  function buildOfferShareText(o: GeneratedOffer): string {
+    const url = buildShareUrl();
+    return [
+      `${o.emoji} ${o.headline}`,
+      o.body,
+      `−${o.discountPct}% on ${o.itemName} · €${o.priceBefore.toFixed(2)} → €${o.priceAfter.toFixed(2)}`,
+      `Why now: ${o.reason}`,
+      `At ${ctx.nearbyMerchant.name}, ${ctx.city} · valid ${o.validForMinutes} min`,
+      `Open: ${url}`,
+    ].join("\n");
+  }
+  async function shareCurrentOffer() {
+    if (!offer) {
+      toast.warning("No offer to share yet.");
+      return;
+    }
+    const text = buildOfferShareText(offer);
+    const url = buildShareUrl();
+    const sharePayload: ShareData = {
+      title: `City Wallet · ${ctx.nearbyMerchant.name}`,
+      text,
+      url,
+    };
+    // Native share sheet
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share(sharePayload);
+        log("ok", "Offer shared via native share sheet.");
+        setOfferShared(true);
+        setTimeout(() => setOfferShared(false), 2000);
+        return;
+      } catch (e: any) {
+        // User cancelled — not an error worth surfacing.
+        if (e?.name === "AbortError") return;
+        log("warn", `Native share failed, falling back to clipboard: ${e?.message ?? "unknown"}`);
+      }
+    }
+    // Clipboard fallback
+    try {
+      await navigator.clipboard.writeText(text);
+      setOfferShared(true);
+      log("ok", "Offer copied to clipboard (no native share sheet available).");
+      toast.success("Offer copied", { description: "Paste it into any chat or email." });
+      setTimeout(() => setOfferShared(false), 2000);
+    } catch (e: any) {
+      log("error", `Could not copy offer: ${e?.message ?? "unknown"}`);
+      toast.error("Couldn't share offer", { description: "Clipboard access was blocked." });
+    }
   }
 
   /* ===== PDF export of the current offer ===== */
@@ -908,6 +1048,13 @@ function Merchant() {
           </div>
         </div>
 
+        {/* ERROR SUMMARY PANEL — recent validation + server-call failures */}
+        <ErrorSummaryPanel
+          failures={failures}
+          onDismiss={dismissFailure}
+          onClearAll={clearFailures}
+        />
+
         {/* SHARE-LINK VALIDATION BANNER */}
         {shareLinkError && (
           <div className="mt-6 flex items-start gap-4 rounded-2xl border border-warning/40 bg-warning/10 p-4 shadow-card">
@@ -1105,6 +1252,16 @@ function Merchant() {
                       className="rounded-md border border-border bg-background px-3 py-1.5 text-xs hover:bg-secondary/60"
                     >
                       ✕ Mark dismissed
+                    </button>
+                    <button
+                      onClick={shareCurrentOffer}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs hover:bg-secondary/60"
+                      aria-label="Share this offer"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7M16 6l-4-4-4 4M12 2v14" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                      {offerShared ? "✓ Shared" : "Share"}
                     </button>
                     <button
                       onClick={exportOfferPdf}
@@ -1317,6 +1474,26 @@ function Merchant() {
               analytics={analytics}
               onClear={clearAnalytics}
               selectedKey={currentMerchantKey()}
+            />
+
+            {/* OFFER HISTORY / VERSIONING */}
+            <OfferHistoryPanel
+              history={history}
+              compareIds={compareIds}
+              onToggleCompare={toggleCompare}
+              onClear={clearHistory}
+              onShare={(o: GeneratedOffer) => {
+                // Re-use the share helper but for an arbitrary historical offer.
+                const text = buildOfferShareText(o);
+                if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+                  navigator.share({ title: `City Wallet · ${ctx.nearbyMerchant.name}`, text, url: buildShareUrl() }).catch(() => {});
+                } else {
+                  navigator.clipboard?.writeText(text).then(
+                    () => toast.success("Historical offer copied"),
+                    () => toast.error("Couldn't copy")
+                  );
+                }
+              }}
             />
 
             <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
@@ -1922,6 +2099,294 @@ function BarChart() {
           <span className="text-[10px] text-muted-foreground">{h}</span>
         </div>
       ))}
+    </div>
+  );
+}
+
+/* === Error summary panel (validation + server-call failures) === */
+
+function failureBadgeCls(source: FailureSource): string {
+  switch (source) {
+    case "validation":
+      return "bg-warning/15 text-[oklch(0.45_0.16_75)]";
+    case "geolocation":
+      return "bg-brand-soft text-brand";
+    case "merchants":
+    case "live-context":
+      return "bg-secondary text-foreground";
+    case "offer-generation":
+      return "bg-destructive/15 text-destructive";
+  }
+}
+
+function ErrorSummaryPanel({
+  failures,
+  onDismiss,
+  onClearAll,
+}: {
+  failures: Failure[];
+  onDismiss: (id: number) => void;
+  onClearAll: () => void;
+}) {
+  if (failures.length === 0) return null;
+  return (
+    <section
+      role="region"
+      aria-label="Recent failures"
+      className="mt-6 rounded-2xl border border-destructive/30 bg-destructive/5 p-4 shadow-card"
+    >
+      <div className="flex items-baseline justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-destructive/15 text-destructive">
+            <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.4">
+              <path d="M12 9v4m0 4h.01M10.3 3.86l-8.4 14.5A2 2 0 003.6 21h16.8a2 2 0 001.7-2.64L13.7 3.86a2 2 0 00-3.4 0z" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </span>
+          <h2 className="font-display text-sm font-semibold text-destructive">
+            Recent issues ({failures.length})
+          </h2>
+        </div>
+        <button
+          onClick={onClearAll}
+          className="rounded-md border border-border bg-background px-2 py-1 text-[11px]"
+        >
+          Clear all
+        </button>
+      </div>
+      <ul className="mt-3 space-y-2">
+        {failures.map((f) => (
+          <li
+            key={f.id}
+            className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-background p-3 text-xs"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-widest ${failureBadgeCls(f.source)}`}
+                >
+                  {f.source.replace("-", " ")}
+                </span>
+                <span className="text-[11px] text-muted-foreground">
+                  {new Date(f.ts).toLocaleTimeString()}
+                </span>
+              </div>
+              <p className="mt-1 break-words text-foreground">{f.message}</p>
+            </div>
+            <div className="flex shrink-0 gap-1.5">
+              {f.retry && (
+                <button
+                  onClick={() => f.retry?.()}
+                  className="rounded-md bg-gradient-brand px-2.5 py-1 text-[11px] font-semibold text-brand-foreground"
+                >
+                  Retry
+                </button>
+              )}
+              <button
+                onClick={() => onDismiss(f.id)}
+                className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px]"
+                aria-label="Dismiss this failure"
+              >
+                Dismiss
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/* === Offer history & versioning === */
+
+function diffBetween(a: OfferHistoryEntry, b: OfferHistoryEntry): string[] {
+  const diffs: string[] = [];
+  if (a.offer.headline !== b.offer.headline) diffs.push("headline");
+  if (a.offer.body !== b.offer.body) diffs.push("body");
+  if (a.offer.discountPct !== b.offer.discountPct)
+    diffs.push(`discount (${a.offer.discountPct}% → ${b.offer.discountPct}%)`);
+  if (a.offer.itemName !== b.offer.itemName)
+    diffs.push(`item (${a.offer.itemName} → ${b.offer.itemName})`);
+  if (a.offer.tone !== b.offer.tone) diffs.push(`tone (${a.offer.tone} → ${b.offer.tone})`);
+  if (a.offer.priceAfter !== b.offer.priceAfter)
+    diffs.push(`price (€${a.offer.priceAfter.toFixed(2)} → €${b.offer.priceAfter.toFixed(2)})`);
+  if (a.merchantName !== b.merchantName)
+    diffs.push(`merchant (${a.merchantName} → ${b.merchantName})`);
+  if (a.rule.maxDiscountPct !== b.rule.maxDiscountPct)
+    diffs.push(`max-discount rule (${a.rule.maxDiscountPct}% → ${b.rule.maxDiscountPct}%)`);
+  if (a.rule.goal !== b.rule.goal) diffs.push("goal");
+  return diffs;
+}
+
+function OfferHistoryPanel({
+  history,
+  compareIds,
+  onToggleCompare,
+  onClear,
+  onShare,
+}: {
+  history: OfferHistoryEntry[];
+  compareIds: [number?, number?];
+  onToggleCompare: (id: number) => void;
+  onClear: () => void;
+  onShare: (o: GeneratedOffer) => void;
+}) {
+  const [a, b] = compareIds;
+  const left = a ? history.find((h) => h.id === a) : undefined;
+  const right = b ? history.find((h) => h.id === b) : undefined;
+  const diffs = left && right ? diffBetween(left, right) : [];
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
+      <div className="flex items-baseline justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-semibold">Offer history</h2>
+          <p className="text-xs text-muted-foreground">
+            Every regeneration is versioned in this session. Pick two to compare.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] uppercase tracking-widest text-muted-foreground">
+            {history.length} {history.length === 1 ? "version" : "versions"}
+          </span>
+          {history.length > 0 && (
+            <button onClick={onClear} className="rounded-md border border-border px-2 py-0.5 text-[11px]">
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
+      {history.length === 0 ? (
+        <p className="mt-4 rounded-lg border border-dashed border-border bg-secondary/40 p-4 text-sm text-muted-foreground">
+          No history yet — regenerate an offer to start versioning.
+        </p>
+      ) : (
+        <>
+          {/* Comparison panel */}
+          {(left || right) && (
+            <div className="mt-4 grid gap-3 rounded-xl border border-brand/30 bg-brand-soft/30 p-3 sm:grid-cols-2">
+              <CompareColumn entry={left} label="A" />
+              <CompareColumn entry={right} label="B" />
+              {left && right && (
+                <div className="sm:col-span-2">
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-brand">Differences</p>
+                  {diffs.length === 0 ? (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Identical offer payloads — only generation timestamps differ.
+                    </p>
+                  ) : (
+                    <ul className="mt-1 flex flex-wrap gap-1.5 text-[11px]">
+                      {diffs.map((d) => (
+                        <li
+                          key={d}
+                          className="rounded-full border border-warning/30 bg-warning/10 px-2 py-0.5 text-[oklch(0.45_0.16_75)]"
+                        >
+                          {d}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* History list */}
+          <ul className="mt-4 max-h-96 overflow-y-auto divide-y divide-border rounded-lg border border-border">
+            {history.map((h, idx) => {
+              const selected = h.id === a || h.id === b;
+              const slot = h.id === a ? "A" : h.id === b ? "B" : null;
+              return (
+                <li key={h.id} className={`flex items-start gap-3 p-3 ${selected ? "bg-brand-soft/30" : ""}`}>
+                  <div className="flex shrink-0 flex-col items-center gap-1">
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                      v{history.length - idx}
+                    </span>
+                    {slot && (
+                      <span className="rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-bold text-brand-foreground">
+                        {slot}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-medium">
+                      <span className="mr-1">{h.offer.emoji}</span>
+                      {h.offer.headline}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                      −{h.offer.discountPct}% on {h.offer.itemName} · {h.merchantName} ·{" "}
+                      {new Date(h.ts).toLocaleTimeString()} · {h.source}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <button
+                      onClick={() => onToggleCompare(h.id)}
+                      aria-pressed={selected}
+                      className={`rounded-md px-2 py-1 text-[11px] ${
+                        selected
+                          ? "bg-brand text-brand-foreground"
+                          : "border border-border bg-background"
+                      }`}
+                    >
+                      {selected ? `Pinned ${slot}` : "Compare"}
+                    </button>
+                    <button
+                      onClick={() => onShare(h.offer)}
+                      className="rounded-md border border-border bg-background px-2 py-1 text-[11px]"
+                      aria-label="Share this version"
+                    >
+                      Share
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CompareColumn({ entry, label }: { entry?: OfferHistoryEntry; label: "A" | "B" }) {
+  return (
+    <div className="rounded-lg border border-border bg-background p-3">
+      <div className="flex items-baseline justify-between">
+        <span className="rounded-full bg-brand px-1.5 py-0.5 text-[10px] font-bold text-brand-foreground">
+          {label}
+        </span>
+        {entry && (
+          <span className="text-[10px] text-muted-foreground">
+            {new Date(entry.ts).toLocaleTimeString()}
+          </span>
+        )}
+      </div>
+      {entry ? (
+        <div className="mt-2">
+          <p className="text-sm font-semibold">
+            {entry.offer.emoji} {entry.offer.headline}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">{entry.offer.body}</p>
+          <div className="mt-2 flex flex-wrap gap-1 text-[10px]">
+            <span className="rounded-full bg-success/15 px-1.5 py-0.5 font-semibold text-success">
+              −{entry.offer.discountPct}%
+            </span>
+            <span className="rounded-full border border-border bg-background px-1.5 py-0.5">
+              {entry.offer.itemName}
+            </span>
+            <span className="rounded-full border border-border bg-background px-1.5 py-0.5">
+              {entry.merchantName}
+            </span>
+            <span className="rounded-full border border-border bg-background px-1.5 py-0.5">
+              €{entry.offer.priceAfter.toFixed(2)}
+            </span>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          Click <b>Compare</b> on a history row to pin it as <b>{label}</b>.
+        </p>
+      )}
     </div>
   );
 }

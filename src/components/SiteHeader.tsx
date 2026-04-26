@@ -1,4 +1,103 @@
 import { Link } from "@tanstack/react-router";
+import { useHealthStatus, type ServiceStatus } from "@/hooks/use-health-status";
+import { useState } from "react";
+
+function StatusDot({ status }: { status: ServiceStatus | "unknown" }) {
+  const cls =
+    status === "ok"
+      ? "bg-success"
+      : status === "degraded"
+      ? "bg-warning animate-pulse"
+      : status === "down"
+      ? "bg-destructive animate-pulse"
+      : "bg-muted-foreground/60";
+  return <span className={`inline-block h-2 w-2 rounded-full ${cls}`} aria-hidden="true" />;
+}
+
+function StatusIndicator() {
+  const snap = useHealthStatus();
+  const [open, setOpen] = useState(false);
+  const overall = snap.status;
+
+  // Hide entirely while we don't know yet, to avoid flashing "down" on first paint.
+  if (overall === "unknown" && !snap.fetchedAt) return null;
+
+  // When everything is OK, render only the small dot — keeps the header quiet.
+  if (overall === "ok") {
+    return (
+      <div
+        className="hidden items-center gap-1.5 rounded-full border border-border bg-background px-2 py-0.5 sm:flex"
+        title="All services operational"
+        aria-label="All services operational"
+      >
+        <StatusDot status="ok" />
+        <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+          ok
+        </span>
+      </div>
+    );
+  }
+
+  const label =
+    overall === "down" ? "Outage" : overall === "degraded" ? "Degraded" : "Status";
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        className={`flex items-center gap-1.5 rounded-full border px-2 py-1 text-[10px] font-semibold uppercase tracking-widest transition ${
+          overall === "down"
+            ? "border-destructive/40 bg-destructive/10 text-destructive"
+            : "border-warning/40 bg-warning/10 text-[oklch(0.45_0.16_75)]"
+        }`}
+      >
+        <StatusDot status={overall} />
+        <span>{label}</span>
+      </button>
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Service status detail"
+          className="absolute right-0 top-full z-50 mt-2 w-72 rounded-xl border border-border bg-card p-3 shadow-elevated"
+        >
+          <div className="flex items-baseline justify-between">
+            <p className="font-display text-sm font-semibold">Service status</p>
+            <button
+              onClick={() => setOpen(false)}
+              className="text-[11px] text-muted-foreground hover:text-foreground"
+            >
+              close
+            </button>
+          </div>
+          <ul className="mt-2 space-y-1.5">
+            {snap.checks.length === 0 && (
+              <li className="text-[11px] text-muted-foreground">No checks reported.</li>
+            )}
+            {snap.checks.map((c) => (
+              <li key={c.name} className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="flex items-center gap-1.5">
+                  <StatusDot status={c.status} />
+                  <span className="font-medium capitalize">{c.name.replace(/-/g, " ")}</span>
+                </span>
+                <span className="truncate text-right text-muted-foreground">
+                  {c.detail ?? `${c.latencyMs ?? "—"}ms`}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {snap.fetchedAt && (
+            <p className="mt-2 text-[10px] text-muted-foreground">
+              Updated {new Date(snap.fetchedAt).toLocaleTimeString()}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function SiteHeader() {
   return (
@@ -27,6 +126,9 @@ export function SiteHeader() {
           <Link to="/privacy" className="shrink-0 rounded-md px-2 py-1.5 text-muted-foreground transition hover:bg-secondary hover:text-foreground sm:px-3" activeProps={{ className: "bg-secondary text-foreground" }}>
             Privacy
           </Link>
+          <span className="ml-1 shrink-0">
+            <StatusIndicator />
+          </span>
         </nav>
       </div>
     </header>
