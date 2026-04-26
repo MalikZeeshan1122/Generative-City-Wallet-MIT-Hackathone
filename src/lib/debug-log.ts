@@ -4,7 +4,7 @@ import type { ConsentState, RequestStatus } from "@/lib/wallet-storage";
 export type DebugEntry = {
   id: string;
   timestamp: number;
-  kind: "context" | "generate" | "refresh" | "retry" | "consent";
+  kind: "context" | "generate" | "refresh" | "retry" | "consent" | "redeem";
   summary: string;
   // Context inputs that were actually used for this attempt.
   inputs?: {
@@ -16,6 +16,12 @@ export type DebugEntry = {
     density?: number;
     intent?: string;
     merchant?: string;
+    // For redeem entries: token / status / outcome — all optional, free-form.
+    token?: string;
+    status?: string;
+    outcome?: string;
+    skippedReason?: string;
+    error?: string;
   };
   // Server-reported request status snapshot for the attempt.
   requestStatus?: Partial<RequestStatus>;
