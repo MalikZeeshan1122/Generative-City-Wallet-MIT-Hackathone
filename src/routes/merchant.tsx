@@ -1153,6 +1153,122 @@ function Pill({ label, value }: { label: string; value: string }) {
   );
 }
 
+/* === Actions analytics panel === */
+
+function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; onClear: () => void }) {
+  const rows = Object.entries(analytics)
+    .map(([id, s]) => {
+      const shown = s.regenerated + s.accepted + s.dismissed;
+      const decided = s.accepted + s.dismissed;
+      const acceptRate = decided > 0 ? s.accepted / decided : 0;
+      return { id, ...s, shown, decided, acceptRate };
+    })
+    .sort((a, b) => b.shown - a.shown);
+
+  const totals = rows.reduce(
+    (acc, r) => ({
+      regenerated: acc.regenerated + r.regenerated,
+      accepted: acc.accepted + r.accepted,
+      dismissed: acc.dismissed + r.dismissed,
+    }),
+    { regenerated: 0, accepted: 0, dismissed: 0 }
+  );
+  const totalDecided = totals.accepted + totals.dismissed;
+  const overallRate = totalDecided > 0 ? totals.accepted / totalDecided : 0;
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
+      <div className="flex items-baseline justify-between">
+        <div>
+          <h2 className="font-display text-lg font-semibold">Actions analytics</h2>
+          <p className="text-xs text-muted-foreground">
+            Per-merchant accept / regenerate / dismiss tracked locally on this device.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] uppercase tracking-widest text-muted-foreground">{rows.length} merchants</span>
+          {rows.length > 0 && (
+            <button onClick={onClear} className="rounded-md border border-border px-2 py-0.5 text-[11px]">Reset</button>
+          )}
+        </div>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="mt-4 rounded-lg border border-dashed border-border bg-secondary/40 p-4 text-sm text-muted-foreground">
+          No actions recorded yet. Hit <b>Regenerate offer</b>, <b>Mark accepted</b> or <b>Mark dismissed</b> to populate this panel.
+        </p>
+      ) : (
+        <>
+          <div className="mt-4 grid gap-3 sm:grid-cols-4">
+            <MiniStat label="Regenerated" value={String(totals.regenerated)} />
+            <MiniStat label="Accepted" value={String(totals.accepted)} tone="success" />
+            <MiniStat label="Dismissed" value={String(totals.dismissed)} tone="muted" />
+            <MiniStat label="Overall accept rate" value={`${Math.round(overallRate * 100)}%`} tone="brand" />
+          </div>
+
+          <div className="mt-5 overflow-hidden rounded-lg border border-border">
+            <table className="w-full text-sm">
+              <thead className="bg-secondary/40 text-[10px] uppercase tracking-widest text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 text-left font-medium">Merchant</th>
+                  <th className="px-3 py-2 text-right font-medium">Regen</th>
+                  <th className="px-3 py-2 text-right font-medium">Accept</th>
+                  <th className="px-3 py-2 text-right font-medium">Dismiss</th>
+                  <th className="px-3 py-2 text-right font-medium">Accept rate</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-3 py-2">
+                      <p className="font-medium">{r.name}</p>
+                      <p className="text-[11px] text-muted-foreground capitalize">{r.category}</p>
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">{r.regenerated}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-success">{r.accepted}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{r.dismissed}</td>
+                    <td className="px-3 py-2 text-right">
+                      {r.decided === 0 ? (
+                        <span className="text-[11px] text-muted-foreground">no decisions yet</span>
+                      ) : (
+                        <div className="flex items-center justify-end gap-2">
+                          <div className="h-1.5 w-20 overflow-hidden rounded-full bg-secondary">
+                            <div
+                              className={`h-full ${r.acceptRate >= 0.3 ? "bg-success" : "bg-warning"}`}
+                              style={{ width: `${Math.round(r.acceptRate * 100)}%` }}
+                            />
+                          </div>
+                          <span className="w-10 text-right tabular-nums text-xs font-semibold">
+                            {Math.round(r.acceptRate * 100)}%
+                          </span>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function MiniStat({ label, value, tone }: { label: string; value: string; tone?: "success" | "brand" | "muted" }) {
+  const cls =
+    tone === "success" ? "text-success"
+    : tone === "brand" ? "text-brand"
+    : tone === "muted" ? "text-muted-foreground"
+    : "text-foreground";
+  return (
+    <div className="rounded-lg border border-border bg-background p-3">
+      <p className="text-[10px] uppercase tracking-widest text-muted-foreground">{label}</p>
+      <p className={`mt-1 font-display text-2xl font-semibold tabular-nums ${cls}`}>{value}</p>
+    </div>
+  );
+}
+
 /* === Live location card with step-by-step explainer === */
 
 function LocationCard({
