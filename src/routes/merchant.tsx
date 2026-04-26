@@ -1,5 +1,5 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { createFileRoute, useSearch } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
 import {
   STUTTGART_DEFAULT,
@@ -11,7 +11,18 @@ import {
 import { generateOffer } from "@/server/generate-offer";
 import { fetchLiveContext } from "@/server/live-context";
 
+type SearchParams = {
+  city?: string;
+  locality?: string;
+  privacy?: string;
+};
+
 export const Route = createFileRoute("/merchant")({
+  validateSearch: (search: Record<string, unknown>): SearchParams => ({
+    city: typeof search.city === "string" ? search.city : undefined,
+    locality: typeof search.locality === "string" ? search.locality : undefined,
+    privacy: typeof search.privacy === "string" ? search.privacy : undefined,
+  }),
   head: () => ({
     meta: [
       { title: "Merchant view — City Wallet" },
@@ -24,8 +35,36 @@ export const Route = createFileRoute("/merchant")({
 });
 
 type LocStatus = "idle" | "explaining" | "requesting" | "fetching" | "ready" | "denied" | "unavailable" | "error";
+type MerchantsStatus = "idle" | "loading" | "ready" | "empty" | "failed" | "synthetic";
+type LogLevel = "info" | "ok" | "warn" | "error";
+type LogEntry = { id: number; ts: number; level: LogLevel; msg: string };
+
+const RADIUS_PRESETS = [100, 300, 800, 1500] as const;
+
+const SYNTHETIC_NAMES = [
+  "Café Mitte", "Bäckerei Sonne", "Trattoria Luigi", "Burger Werk",
+  "Eis Paradiso", "Bistro Nord", "Kaffeehaus Adler", "Dim Sum Eck",
+];
+const SYNTHETIC_CATEGORIES = ["café", "bakery", "restaurant", "quick bite", "ice cream", "bistro", "café", "restaurant"];
+
+function makeSyntheticMerchants(seedCity: string, radius: number): NearbyMerchant[] {
+  // Deterministic from city name length so it's stable per city
+  const seed = (seedCity || "x").length;
+  return SYNTHETIC_NAMES.slice(0, 6).map((name, i) => {
+    const dist = Math.min(radius, 60 + ((i * 73 + seed * 31) % radius));
+    return {
+      id: `syn-${i}`,
+      name,
+      category: SYNTHETIC_CATEGORIES[i] ?? "café",
+      distanceM: dist,
+      transactionDensity: 0.15 + ((i * 17 + seed) % 70) / 100,
+    };
+  }).sort((a, b) => a.distanceM - b.distanceM);
+}
 
 function Merchant() {
+  const search = useSearch({ from: "/merchant" });
+
   const [goal, setGoal] = useState("Fill quiet lunch hour");
   const [maxDiscount, setMaxDiscount] = useState(20);
   const [item, setItem] = useState("Warm drinks & pastries");
@@ -35,39 +74,67 @@ function Merchant() {
   // Live location + privacy state
   const [locStatus, setLocStatus] = useState<LocStatus>("idle");
   const [locError, setLocError] = useState<string>("");
-  const [privacyMode, setPrivacyMode] = useState(true);
+  const [privacyMode, setPrivacyMode] = useState<boolean>(search.privacy !== "0");
   const [radius, setRadius] = useState(400);
-  const [ctx, setCtx] = useState<CityContext>(STUTTGART_DEFAULT);
+
+  // Hydrate from share-context URL (city/locality only — never coordinates)
+  const initialCtx = useMemo<CityContext>(() => {
+    if (search.city) {
+      return { ...STUTTGART_DEFAULT, city: search.city, locality: search.locality };
+    }
+    return STUTTGART_DEFAULT;
+  }, [search.city, search.locality]);
+
+  const [ctx, setCtx] = useState<CityContext>(initialCtx);
   const [merchants, setMerchants] = useState<NearbyMerchant[]>([]);
+  const [merchantsStatus, setMerchantsStatus] = useState<MerchantsStatus>("idle");
+  const [merchantsError, setMerchantsError] = useState<string>("");
+  const [merchantQuery, setMerchantQuery] = useState("");
   const [selectedMerchantId, setSelectedMerchantId] = useState<string | null>(null);
   const [editingPlace, setEditingPlace] = useState(false);
-  const [cityDraft, setCityDraft] = useState(STUTTGART_DEFAULT.city);
-  const [localityDraft, setLocalityDraft] = useState("");
+  const [cityDraft, setCityDraft] = useState(initialCtx.city);
+  const [localityDraft, setLocalityDraft] = useState(initialCtx.locality ?? "");
   const [offer, setOffer] = useState<GeneratedOffer | null>(null);
   const [offerSource, setOfferSource] = useState<string>("");
   const [offerLoading, setOfferLoading] = useState(false);
 
-  const rule: MerchantRule = {
-    goal,
-    maxDiscountPct: maxDiscount,
-    itemHint: item,
-    toneHint: tone,
-  };
+  // Activity log
+  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const logIdRef = useRef(0);
+  function log(level: LogLevel, msg: string) {
+    logIdRef.current += 1;
+    setLogs((prev) => [...prev.slice(-49), { id: logIdRef.current, ts: Date.now(), level, msg }]);
+  }
+  function clearLogs() {
+    setLogs([]);
+  }
+
+  // Last successful coords (kept ONLY in memory, only when privacyMode = false) — used for retry
+  const lastCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
+
+  const rule: MerchantRule = { goal, maxDiscountPct: maxDiscount, itemHint: item, toneHint: tone };
 
   async function generateForContext(next: CityContext) {
     setOfferLoading(true);
+    log("info", "Generating offer with current context…");
     try {
       const res = await generateOffer({ data: { context: next, rule } });
       setOffer(res.offer);
       setOfferSource(res.source);
+      log("ok", `Offer generated · source: ${res.source} · −${res.offer.discountPct}% on ${res.offer.itemName}`);
+    } catch (e: any) {
+      log("error", `Offer generation failed: ${e?.message ?? "unknown error"}`);
     } finally {
       setOfferLoading(false);
     }
   }
 
   useEffect(() => {
-    // initial preview offer for the default Stuttgart context
-    generateForContext(STUTTGART_DEFAULT);
+    if (search.city) {
+      log("info", `Hydrated from shared context · ${search.city}${search.locality ? " · " + search.locality : ""}`);
+    }
+    log("info", "Initial preview offer for default Stuttgart context.");
+    generateForContext(initialCtx);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -75,39 +142,68 @@ function Merchant() {
     setLocError("");
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setLocStatus("unavailable");
+      log("warn", "Geolocation unavailable in this browser.");
       return;
     }
     setLocStatus("explaining");
+    log("info", "Showing permission explainer to user.");
   }
 
   function confirmLocation() {
     setLocStatus("requesting");
+    log("info", "Permission requested from browser.");
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
+        log("ok", `User allowed location · accuracy ±${Math.round(pos.coords.accuracy)}m`);
         const { latitude, longitude } = pos.coords;
+        if (!privacyMode) lastCoordsRef.current = { lat: latitude, lon: longitude };
+        else lastCoordsRef.current = null;
         setLocStatus("fetching");
+        setMerchantsStatus("loading");
+        log("info", `Fetching weather, geocoding & merchants within ${radius}m…`);
         try {
           const res = await fetchLiveContext({
             data: { lat: latitude, lon: longitude, radiusM: radius, privacyMode },
           });
-          // Note: lat/lon never stored in state when privacyMode = true (and we don't store it ever here).
           setCtx(res.context);
           setCityDraft(res.context.city);
           setLocalityDraft(res.context.locality ?? "");
-          setMerchants(res.merchants);
-          setSelectedMerchantId(res.merchants[0]?.id ?? null);
+          log("ok", `Weather fetched · ${res.context.tempC}°C ${res.context.condition} in ${res.context.city}${res.context.locality ? " · " + res.context.locality : ""}`);
+
+          if (res.merchantsError) {
+            log("error", `Nearby merchants failed: ${res.merchantsError}`);
+            setMerchants([]);
+            setMerchantsError(res.merchantsError);
+            setMerchantsStatus("failed");
+          } else if (res.merchants.length === 0) {
+            log("warn", `No merchants found within ${radius}m.`);
+            setMerchants([]);
+            setMerchantsStatus("empty");
+          } else {
+            log("ok", `Loaded ${res.merchants.length} nearby merchants.`);
+            setMerchants(res.merchants);
+            setMerchantsStatus("ready");
+            setSelectedMerchantId(res.merchants[0]?.id ?? null);
+          }
           setLocStatus("ready");
           await generateForContext(res.context);
         } catch (e: any) {
-          setLocError(e?.message ?? "Could not fetch live context.");
+          const msg = e?.message ?? "Could not fetch live context.";
+          setLocError(msg);
           setLocStatus("error");
+          setMerchantsStatus("failed");
+          setMerchantsError(msg);
+          log("error", `Live context fetch failed: ${msg}`);
         }
       },
       (err) => {
-        if (err.code === err.PERMISSION_DENIED) setLocStatus("denied");
-        else {
+        if (err.code === err.PERMISSION_DENIED) {
+          setLocStatus("denied");
+          log("warn", "User denied location permission.");
+        } else {
           setLocError(err.message);
           setLocStatus("error");
+          log("error", `Geolocation error: ${err.message}`);
         }
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 60_000 }
@@ -117,6 +213,47 @@ function Merchant() {
   function cancelLocation() {
     setLocStatus("idle");
     setLocError("");
+    log("info", "Location flow cancelled.");
+  }
+
+  async function retryMerchants() {
+    if (!lastCoordsRef.current) {
+      log("warn", "No cached coordinates to retry with — request location again.");
+      return;
+    }
+    const { lat, lon } = lastCoordsRef.current;
+    setMerchantsStatus("loading");
+    setMerchantsError("");
+    log("info", `Retrying merchant load within ${radius}m…`);
+    try {
+      const res = await fetchLiveContext({ data: { lat, lon, radiusM: radius, privacyMode } });
+      if (res.merchantsError) {
+        setMerchantsError(res.merchantsError);
+        setMerchantsStatus("failed");
+        log("error", `Retry failed: ${res.merchantsError}`);
+      } else if (res.merchants.length === 0) {
+        setMerchants([]);
+        setMerchantsStatus("empty");
+        log("warn", `Retry returned 0 merchants within ${radius}m.`);
+      } else {
+        setMerchants(res.merchants);
+        setMerchantsStatus("ready");
+        setSelectedMerchantId(res.merchants[0]?.id ?? null);
+        log("ok", `Retry succeeded · loaded ${res.merchants.length} merchants.`);
+      }
+    } catch (e: any) {
+      setMerchantsError(e?.message ?? "Retry failed");
+      setMerchantsStatus("failed");
+      log("error", `Retry exception: ${e?.message ?? "unknown"}`);
+    }
+  }
+
+  function useSyntheticFallback() {
+    const synth = makeSyntheticMerchants(ctx.city, radius);
+    setMerchants(synth);
+    setMerchantsStatus("synthetic");
+    setSelectedMerchantId(synth[0]?.id ?? null);
+    log("warn", `Using synthetic fallback · ${synth.length} demo merchants generated for ${ctx.city}.`);
   }
 
   function pickMerchant(m: NearbyMerchant) {
@@ -132,17 +269,51 @@ function Merchant() {
       },
     };
     setCtx(next);
-    generateForContext(next);
+    log("info", `Selected merchant · ${m.name} (${m.distanceM}m, ${m.category}).`);
+  }
+
+  function regenerateForSelected() {
+    log("info", "Regenerating offer for currently selected merchant…");
+    generateForContext(ctx);
   }
 
   function applyManualPlace() {
     const next: CityContext = { ...ctx, city: cityDraft || ctx.city, locality: localityDraft || undefined };
     setCtx(next);
     setEditingPlace(false);
+    log("info", `Manual place override · ${next.city}${next.locality ? " · " + next.locality : ""}.`);
     generateForContext(next);
   }
 
-  const filteredMerchants = merchants.filter((m) => m.distanceM <= radius);
+  // Filter merchants by both walking radius AND search query
+  const filteredMerchants = useMemo(() => {
+    const q = merchantQuery.trim().toLowerCase();
+    return merchants
+      .filter((m) => m.distanceM <= radius)
+      .filter((m) => !q || m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q));
+  }, [merchants, radius, merchantQuery]);
+
+  // Share context link (city/locality + privacy only — NEVER coordinates)
+  const [copied, setCopied] = useState(false);
+  function buildShareUrl(): string {
+    if (typeof window === "undefined") return "";
+    const url = new URL(window.location.origin + "/merchant");
+    if (ctx.city) url.searchParams.set("city", ctx.city);
+    if (ctx.locality) url.searchParams.set("locality", ctx.locality);
+    url.searchParams.set("privacy", privacyMode ? "1" : "0");
+    return url.toString();
+  }
+  async function copyShareUrl() {
+    const u = buildShareUrl();
+    try {
+      await navigator.clipboard.writeText(u);
+      setCopied(true);
+      log("ok", "Share-context link copied to clipboard.");
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      log("error", "Could not access clipboard — copy manually from the input.");
+    }
+  }
 
   return (
     <div className="min-h-screen bg-background">
@@ -168,9 +339,9 @@ function Merchant() {
           <LocationCard
             status={locStatus}
             privacyMode={privacyMode}
-            setPrivacyMode={setPrivacyMode}
+            setPrivacyMode={(b) => { setPrivacyMode(b); log("info", `Privacy mode ${b ? "enabled" : "disabled"}.`); }}
             radius={radius}
-            setRadius={setRadius}
+            setRadius={(n) => { setRadius(n); log("info", `Walking radius set to ${n}m.`); }}
             error={locError}
             onStart={startLocation}
             onConfirm={confirmLocation}
@@ -191,6 +362,19 @@ function Merchant() {
               setLocalityDraft(ctx.locality ?? "");
             }}
             isLive={locStatus === "ready"}
+          />
+        </section>
+
+        {/* ACTIVITY LOG + SHARE LINK */}
+        <section className="mt-6 grid gap-6 lg:grid-cols-[1fr_1fr]">
+          <ActivityLog logs={logs} onClear={clearLogs} />
+          <ShareContextCard
+            url={buildShareUrl()}
+            city={ctx.city}
+            locality={ctx.locality}
+            privacyMode={privacyMode}
+            copied={copied}
+            onCopy={copyShareUrl}
           />
         </section>
 
@@ -285,47 +469,151 @@ function Merchant() {
               )}
             </div>
 
-            {/* NEARBY MERCHANTS */}
+            {/* NEARBY MERCHANTS — search + radius presets + retry/fallback */}
             <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
               <div className="flex items-baseline justify-between gap-3">
                 <h2 className="font-display text-lg font-semibold">Nearby merchants</h2>
                 <span className="text-[10px] uppercase tracking-widest text-muted-foreground">
-                  {locStatus === "ready"
-                    ? `${filteredMerchants.length} within ${radius}m walking distance`
-                    : "Use live location to populate"}
+                  {merchantsStatus === "ready" || merchantsStatus === "synthetic"
+                    ? `${filteredMerchants.length} of ${merchants.length} · within ${radius}m`
+                    : merchantsStatus === "loading"
+                    ? "loading…"
+                    : merchantsStatus === "failed"
+                    ? "load failed"
+                    : merchantsStatus === "empty"
+                    ? "0 found"
+                    : "use live location"}
                 </span>
               </div>
-              {locStatus !== "ready" ? (
-                <p className="mt-4 text-sm text-muted-foreground">
-                  Tap <span className="font-medium text-foreground">Use live location</span> above to load real merchants near you (OpenStreetMap), filtered by walking distance.
-                </p>
-              ) : filteredMerchants.length === 0 ? (
-                <p className="mt-4 text-sm text-muted-foreground">
-                  No merchants found within {radius}m. Try increasing the radius above.
-                </p>
-              ) : (
-                <ul className="mt-4 divide-y divide-border">
-                  {filteredMerchants.map((m) => (
-                    <li key={m.id}>
-                      <button
-                        onClick={() => pickMerchant(m)}
-                        className={`flex w-full items-center justify-between gap-4 py-3 text-left transition hover:bg-secondary/40 ${selectedMerchantId === m.id ? "bg-brand-soft/40" : ""}`}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">{m.name}</p>
-                          <p className="text-xs text-muted-foreground capitalize">{m.category} · density {Math.round(m.transactionDensity * 100)}%</p>
-                        </div>
-                        <div className="flex items-center gap-3 text-xs">
-                          <span className="rounded-full border border-border bg-background px-2 py-0.5">{m.distanceM}m</span>
-                          {selectedMerchantId === m.id && (
-                            <span className="rounded-full bg-brand px-2 py-0.5 font-semibold text-brand-foreground">selected</span>
-                          )}
-                        </div>
+
+              {/* Radius presets */}
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className="text-[10px] uppercase tracking-widest text-muted-foreground">Radius</span>
+                {RADIUS_PRESETS.map((r) => (
+                  <button
+                    key={r}
+                    onClick={() => { setRadius(r); log("info", `Walking radius preset · ${r}m.`); }}
+                    className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
+                      radius === r
+                        ? "border-brand bg-brand text-brand-foreground"
+                        : "border-border bg-background hover:bg-secondary/60"
+                    }`}
+                  >
+                    {r}m
+                  </button>
+                ))}
+                <span className="ml-auto text-xs text-muted-foreground">current: {radius}m</span>
+              </div>
+
+              {/* Search box */}
+              <div className="mt-3">
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">🔍</span>
+                  <input
+                    value={merchantQuery}
+                    onChange={(e) => setMerchantQuery(e.target.value)}
+                    placeholder="Filter by name or category (e.g. café, pizza, Müller)…"
+                    className="w-full rounded-md border border-border bg-background py-2 pl-9 pr-3 text-sm"
+                  />
+                  {merchantQuery && (
+                    <button
+                      onClick={() => setMerchantQuery("")}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded px-2 py-0.5 text-xs text-muted-foreground hover:bg-secondary"
+                    >
+                      clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Status / list */}
+              <div className="mt-4">
+                {merchantsStatus === "idle" && (
+                  <p className="text-sm text-muted-foreground">
+                    Tap <span className="font-medium text-foreground">Use live location</span> above to load real merchants near you.
+                  </p>
+                )}
+
+                {merchantsStatus === "loading" && (
+                  <div className="space-y-2">
+                    <div className="h-12 rounded-lg shimmer" />
+                    <div className="h-12 rounded-lg shimmer" />
+                    <div className="h-12 rounded-lg shimmer" />
+                  </div>
+                )}
+
+                {merchantsStatus === "empty" && (
+                  <div className="rounded-lg border border-border bg-background p-4 text-sm">
+                    <p className="font-medium">No merchants found within {radius}m.</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Try a larger radius preset above, or load demo merchants.</p>
+                    <button onClick={useSyntheticFallback} className="mt-3 rounded-md border border-border bg-background px-3 py-1.5 text-xs">
+                      Load synthetic merchants
+                    </button>
+                  </div>
+                )}
+
+                {merchantsStatus === "failed" && (
+                  <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-4 text-sm">
+                    <p className="font-medium text-destructive">Couldn't load nearby merchants.</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{merchantsError || "OpenStreetMap (Overpass) didn't respond."}</p>
+                    <ul className="mt-2 list-disc pl-5 text-xs text-muted-foreground space-y-1">
+                      <li>The Overpass API may be temporarily rate-limited.</li>
+                      <li>Try again in a moment, or use the synthetic fallback to keep demoing.</li>
+                    </ul>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button onClick={retryMerchants} className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">
+                        Retry
                       </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+                      <button onClick={useSyntheticFallback} className="rounded-md border border-border bg-background px-3 py-1.5 text-xs">
+                        Use synthetic fallback
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {(merchantsStatus === "ready" || merchantsStatus === "synthetic") && (
+                  <>
+                    {merchantsStatus === "synthetic" && (
+                      <p className="mb-3 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-[11px] text-[oklch(0.45_0.16_75)]">
+                        Showing <b>synthetic demo merchants</b> for {ctx.city} — real OSM data unavailable.
+                      </p>
+                    )}
+                    {filteredMerchants.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">
+                        No merchants match “{merchantQuery}” within {radius}m.
+                      </p>
+                    ) : (
+                      <ul className="divide-y divide-border">
+                        {filteredMerchants.map((m) => (
+                          <li key={m.id}>
+                            <div className={`flex items-center justify-between gap-4 py-3 ${selectedMerchantId === m.id ? "bg-brand-soft/30 -mx-2 px-2 rounded" : ""}`}>
+                              <button onClick={() => pickMerchant(m)} className="min-w-0 flex-1 text-left">
+                                <p className="truncate font-medium">{m.name}</p>
+                                <p className="text-xs text-muted-foreground capitalize">
+                                  {m.category} · density {Math.round(m.transactionDensity * 100)}% · {m.distanceM}m
+                                </p>
+                              </button>
+                              {selectedMerchantId === m.id ? (
+                                <button
+                                  onClick={regenerateForSelected}
+                                  disabled={offerLoading}
+                                  className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground disabled:opacity-60"
+                                >
+                                  {offerLoading ? "…" : "Regenerate offer"}
+                                </button>
+                              ) : (
+                                <button onClick={() => pickMerchant(m)} className="rounded-md border border-border bg-background px-3 py-1.5 text-xs">
+                                  Select
+                                </button>
+                              )}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
 
             <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
@@ -362,6 +650,110 @@ function Merchant() {
         </div>
       </main>
       <SiteFooter />
+    </div>
+  );
+}
+
+/* === Activity log === */
+
+function fmtTime(ts: number) {
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+
+function ActivityLog({ logs, onClear }: { logs: LogEntry[]; onClear: () => void }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+  }, [logs.length]);
+  return (
+    <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
+      <div className="flex items-baseline justify-between">
+        <h2 className="font-display text-lg font-semibold">Activity log</h2>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] uppercase tracking-widest text-muted-foreground">{logs.length} events</span>
+          <button onClick={onClear} className="rounded-md border border-border px-2 py-0.5 text-[11px]">Clear</button>
+        </div>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">Step-by-step trace of permission, fetches and offer generation.</p>
+      <div ref={scrollRef} className="mt-3 max-h-64 overflow-y-auto rounded-lg border border-border bg-background font-mono text-[11px]">
+        {logs.length === 0 ? (
+          <p className="p-3 text-muted-foreground">No activity yet — interact with the page to populate the log.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {logs.map((l) => (
+              <li key={l.id} className="flex items-start gap-2 px-3 py-1.5">
+                <span className="shrink-0 text-muted-foreground">{fmtTime(l.ts)}</span>
+                <span className={`shrink-0 rounded px-1.5 text-[10px] font-bold uppercase ${
+                  l.level === "ok" ? "bg-success/15 text-success"
+                  : l.level === "warn" ? "bg-warning/15 text-[oklch(0.45_0.16_75)]"
+                  : l.level === "error" ? "bg-destructive/15 text-destructive"
+                  : "bg-secondary text-foreground"
+                }`}>{l.level}</span>
+                <span className="min-w-0 break-words">{l.msg}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* === Share-context card === */
+
+function ShareContextCard({
+  url, city, locality, privacyMode, copied, onCopy,
+}: {
+  url: string;
+  city: string;
+  locality?: string;
+  privacyMode: boolean;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  return (
+    <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
+      <div className="flex items-baseline justify-between">
+        <h2 className="font-display text-lg font-semibold">Share context link</h2>
+        <span className="text-[10px] uppercase tracking-widest text-success">no coordinates</span>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Shares only city, neighborhood and your privacy-mode preference. Coordinates and merchant selection are never included.
+      </p>
+
+      <div className="mt-3 grid gap-2 sm:grid-cols-3 text-xs">
+        <Pill label="City" value={city || "—"} />
+        <Pill label="Locality" value={locality || "—"} />
+        <Pill label="Privacy" value={privacyMode ? "on" : "off"} />
+      </div>
+
+      <div className="mt-3 flex gap-2">
+        <input
+          readOnly
+          value={url}
+          className="min-w-0 flex-1 rounded-md border border-border bg-background px-3 py-2 font-mono text-[11px]"
+          onFocus={(e) => e.currentTarget.select()}
+        />
+        <button
+          onClick={onCopy}
+          className="shrink-0 rounded-lg bg-gradient-brand px-3 py-2 text-sm font-semibold text-brand-foreground shadow-elevated"
+        >
+          {copied ? "✓ Copied" : "Copy"}
+        </button>
+      </div>
+      <p className="mt-2 text-[11px] text-muted-foreground">
+        Opening this link later restores city, locality and the privacy-mode toggle — you'll still need to grant location again to load real merchants.
+      </p>
+    </div>
+  );
+}
+
+function Pill({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-border bg-background px-2.5 py-1.5">
+      <p className="text-[9px] uppercase tracking-widest text-muted-foreground">{label}</p>
+      <p className="truncate text-sm font-medium">{value}</p>
     </div>
   );
 }

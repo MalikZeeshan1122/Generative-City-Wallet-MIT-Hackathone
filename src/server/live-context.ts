@@ -37,7 +37,11 @@ const CATEGORY_MAP: Record<string, string> = {
   food_court: "food court",
 };
 
-async function fetchNearbyMerchants(lat: number, lon: number, radiusM: number): Promise<NearbyMerchant[]> {
+async function fetchNearbyMerchants(
+  lat: number,
+  lon: number,
+  radiusM: number
+): Promise<{ merchants: NearbyMerchant[]; error?: string }> {
   const query = `[out:json][timeout:8];(
     node["amenity"~"cafe|restaurant|fast_food|bakery|bar|pub|ice_cream"](around:${radiusM},${lat},${lon});
   );out body 30;`;
@@ -47,7 +51,7 @@ async function fetchNearbyMerchants(lat: number, lon: number, radiusM: number): 
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: "data=" + encodeURIComponent(query),
     });
-    if (!r.ok) return [];
+    if (!r.ok) return { merchants: [], error: `Overpass API responded ${r.status}` };
     const j = await r.json();
     const elems: any[] = j.elements ?? [];
     const list: NearbyMerchant[] = elems
@@ -66,16 +70,16 @@ async function fetchNearbyMerchants(lat: number, lon: number, radiusM: number): 
       })
       .sort((a, b) => a.distanceM - b.distanceM)
       .slice(0, 8);
-    return list;
+    return { merchants: list };
   } catch (e) {
     console.error("overpass fetch failed", e);
-    return [];
+    return { merchants: [], error: e instanceof Error ? e.message : "Network error contacting OpenStreetMap" };
   }
 }
 
 export const fetchLiveContext = createServerFn({ method: "POST" })
   .inputValidator((d: { lat: number; lon: number; radiusM?: number; privacyMode?: boolean }) => d)
-  .handler(async ({ data }): Promise<{ context: CityContext; resolvedCity: string; locality?: string; merchants: NearbyMerchant[] }> => {
+  .handler(async ({ data }): Promise<{ context: CityContext; resolvedCity: string; locality?: string; merchants: NearbyMerchant[]; merchantsError?: string }> => {
     const { lat, lon, radiusM = 400, privacyMode = false } = data;
 
     // 1) Live weather (no API key needed)
@@ -120,7 +124,8 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
     const condition = mapWeatherCode(code, tempC);
 
     // Real nearby merchants from OpenStreetMap (Overpass)
-    const merchants = await fetchNearbyMerchants(lat, lon, radiusM);
+    const merchantsRes = await fetchNearbyMerchants(lat, lon, radiusM);
+    const merchants = merchantsRes.merchants;
 
     const lunch = hour >= 11 && hour <= 14;
     const evening = hour >= 17 && hour <= 20;
@@ -165,5 +170,5 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
       // no-op storage; ensure no lat/lon in returned payload
     }
 
-    return { context, resolvedCity: city, locality, merchants };
+    return { context, resolvedCity: city, locality, merchants, merchantsError: merchantsRes.error };
   });
