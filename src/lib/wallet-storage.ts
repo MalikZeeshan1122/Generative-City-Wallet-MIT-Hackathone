@@ -14,6 +14,7 @@ export type StoredOffer = {
   tempC?: number;
   generatedAt: number;
   claimedAt?: number;
+  token?: string;
 };
 
 function readJson<T>(key: string, fallback: T): T {
@@ -99,6 +100,7 @@ export function toStoredOffer(args: {
   offer: GeneratedOffer;
   merchant: NearbyMerchant | { name: string; category: string; distanceM: number };
   context: CityContext | null;
+  token?: string;
 }): StoredOffer {
   return {
     id: args.id,
@@ -113,6 +115,7 @@ export function toStoredOffer(args: {
     condition: args.context?.condition,
     tempC: args.context?.tempC,
     generatedAt: Date.now(),
+    token: args.token,
   };
 }
 
