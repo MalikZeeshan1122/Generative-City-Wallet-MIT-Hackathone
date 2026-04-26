@@ -306,6 +306,33 @@ function Merchant() {
   // Persist analytics whenever they change
   useEffect(() => { saveAnalytics(analytics); }, [analytics]);
 
+  /* Refresh displayed walking distance / walk time whenever radius,
+     privacy mode, or the selected merchant changes. We re-resolve the
+     selection from the current merchants list and re-sync ctx.nearbyMerchant
+     so the UI badges (distance + walk-time) update immediately. */
+  useEffect(() => {
+    if (!selectedMerchantId) return;
+    const m = merchants.find((x) => x.id === selectedMerchantId);
+    if (!m) return;
+    setCtx((prev) => {
+      const same =
+        prev.nearbyMerchant.name === m.name &&
+        prev.nearbyMerchant.distanceM === m.distanceM &&
+        prev.nearbyMerchant.transactionDensity === m.transactionDensity;
+      if (same) return prev;
+      return {
+        ...prev,
+        nearbyMerchant: {
+          name: m.name,
+          category: m.category,
+          distanceM: m.distanceM,
+          transactionDensity: m.transactionDensity,
+          inventoryNote: prev.nearbyMerchant.inventoryNote,
+        },
+      };
+    });
+  }, [radius, privacyMode, selectedMerchantId, merchants]);
+
   /* ===== Analytics helpers ===== */
   function bumpAnalytics(merchantKey: string, name: string, category: string, kind: "regenerated" | "accepted" | "dismissed") {
     setAnalytics((prev) => {
