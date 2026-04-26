@@ -346,6 +346,18 @@ export type LiveContextResult = {
     overpass: "ran" | "skipped" | "failed" | "fallback";
     intent: "ran" | "skipped";
   };
+  // Raw + sanitized geocoding payload exposed for the geocoding debug
+  // drawer. `raw` holds the subset of Nominatim fields we actually used
+  // (address + namedetails) so the UI can show them without having to
+  // re-fetch.
+  geocoding?: {
+    raw?: {
+      address?: Record<string, string>;
+      namedetails?: Record<string, string>;
+    };
+    picked?: { city?: string; locality?: string };
+    sanitized?: { city: string; locality?: string };
+  };
   // TTL metadata so the client can schedule a refresh ~30s before expiry
   // instead of polling on a fixed interval.
   cached: boolean;
@@ -362,6 +374,19 @@ const CONTEXT_TTL_MS = 5 * 60 * 1000; // 5 minutes
 type CacheEntry = { storedAt: number; result: LiveContextResult };
 const contextCache = new Map<string, CacheEntry>();
 const MAX_CACHE_ENTRIES = 32;
+
+/**
+ * Drop every cached live-context entry. The next `computeLiveContext` call
+ * for any coords will re-run reverse geocoding (and weather + Overpass)
+ * instead of returning a cached value. Exposed via the `clearGeocodeCache`
+ * server function so the UI can offer a "Clear geocode cache" action when
+ * the user wants to force-refresh after toggling consent or moving.
+ */
+export function clearLiveContextCache(): { cleared: number } {
+  const n = contextCache.size;
+  contextCache.clear();
+  return { cleared: n };
+}
 
 function cacheKey(d: LiveContextInput): string {
   const lat = Math.round(d.lat * 1000) / 1000;
