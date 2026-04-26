@@ -56,6 +56,26 @@ const CATEGORY_MAP: Record<string, string> = {
 };
 
 /**
+ * Strip non-Latin characters from a place name. Nominatim usually returns
+ * the English name when we send `accept-language=en`, but some addresses
+ * mix scripts (e.g. "ضلع بہاولپور" / "Bahawalpur District"). This keeps
+ * only ASCII letters/digits/spaces/common punctuation and collapses
+ * whitespace, returning "" if nothing usable remains.
+ */
+function toLatin(s: string | undefined | null): string {
+  if (!s) return "";
+  // Decompose accented Latin (é → e + ́) so the diacritics fall in
+  // the combining range and are dropped, but plain Latin survives.
+  const cleaned = s
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "") // combining diacritics
+    .replace(/[^\x20-\x7E]/g, " ") // non-printable / non-ASCII → space
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned;
+}
+
+/**
  * Build a deterministic generic merchant pool for the resolved city, used
  * when location consent is OFF. We intentionally do NOT call Overpass here
  * (no nearby lookup) — only the city/locality string is in scope. Names are
