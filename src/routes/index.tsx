@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
+import { LiveOffersExperience } from "@/components/LiveOffersExperience";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -18,6 +19,9 @@ function Index() {
     <div className="min-h-screen bg-background">
       <SiteHeader />
       <main>
+        {/* LIVE OFFERS — auto-detect location, real cafés, AI-generated offers as popups */}
+        <LiveOffersExperience />
+
         {/* HERO */}
         <section className="relative overflow-hidden">
           <div className="absolute inset-0 bg-gradient-glow" aria-hidden />
