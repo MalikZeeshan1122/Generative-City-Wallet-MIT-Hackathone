@@ -37,7 +37,8 @@ const QUICK_CITIES: { label: string; lat: number; lon: number }[] = [
 
 const LAST_CITY_KEY = "citywallet:lastCity:v1";
 
-type SavedCity = { label: string; lat: number; lon: number };
+type CitySource = "quick" | "search" | "gps" | "url";
+type SavedCity = { label: string; lat: number; lon: number; source?: CitySource; query?: string };
 
 function loadSavedCity(): SavedCity | null {
   if (typeof window === "undefined") return null;
@@ -60,6 +61,28 @@ function loadSavedCity(): SavedCity | null {
 function persistCity(c: SavedCity) {
   if (typeof window === "undefined") return;
   try { window.localStorage.setItem(LAST_CITY_KEY, JSON.stringify(c)); } catch {}
+}
+
+// In-memory cache for live context per city, with TTL.
+const CONTEXT_TTL_MS = 5 * 60 * 1000; // 5 minutes
+type CachedContext = {
+  expiresAt: number;
+  value: Awaited<ReturnType<typeof fetchLiveContext>>;
+};
+const contextCache = new Map<string, CachedContext>();
+function cacheKey(lat: number, lon: number) {
+  return `${lat.toFixed(3)},${lon.toFixed(3)}`;
+}
+async function getLiveContextCached(lat: number, lon: number) {
+  const key = cacheKey(lat, lon);
+  const hit = contextCache.get(key);
+  const now = Date.now();
+  if (hit && hit.expiresAt > now) {
+    return { value: hit.value, fromCache: true as const };
+  }
+  const value = await fetchLiveContext({ data: { lat, lon } });
+  contextCache.set(key, { expiresAt: now + CONTEXT_TTL_MS, value });
+  return { value, fromCache: false as const };
 }
 
 function timeoutPromise<T>(p: Promise<T>, ms: number): Promise<T> {
