@@ -36,9 +36,29 @@ const QUICK_CITIES: { label: string; lat: number; lon: number }[] = [
 ];
 
 const LAST_CITY_KEY = "citywallet:lastCity:v1";
+const LAST_SEARCH_KEY = "citywallet:lastSearch:v1";
 
 type CitySource = "quick" | "search" | "gps" | "url";
 type SavedCity = { label: string; lat: number; lon: number; source?: CitySource; query?: string };
+type SavedSearch = { query: string; source: CitySource; savedAt: number };
+
+function loadSavedSearch(): SavedSearch | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_SEARCH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.query === "string" && typeof parsed.source === "string") {
+      return parsed as SavedSearch;
+    }
+  } catch {}
+  return null;
+}
+
+function persistSearch(s: SavedSearch) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(LAST_SEARCH_KEY, JSON.stringify(s)); } catch {}
+}
 
 function loadSavedCity(): SavedCity | null {
   if (typeof window === "undefined") return null;
@@ -70,6 +90,10 @@ type CachedContext = {
   value: Awaited<ReturnType<typeof fetchLiveContext>>;
 };
 const contextCache = new Map<string, CachedContext>();
+const cacheStats = { hits: 0, misses: 0, lastFetchAt: 0 as number, lastFetchKey: "" };
+const cacheListeners = new Set<() => void>();
+function notifyCacheListeners() { cacheListeners.forEach((fn) => { try { fn(); } catch {} }); }
+
 function cacheKey(lat: number, lon: number) {
   return `${lat.toFixed(3)},${lon.toFixed(3)}`;
 }
@@ -78,11 +102,27 @@ async function getLiveContextCached(lat: number, lon: number) {
   const hit = contextCache.get(key);
   const now = Date.now();
   if (hit && hit.expiresAt > now) {
+    cacheStats.hits += 1;
+    notifyCacheListeners();
     return { value: hit.value, fromCache: true as const };
   }
   const value = await fetchLiveContext({ data: { lat, lon } });
   contextCache.set(key, { expiresAt: now + CONTEXT_TTL_MS, value });
+  cacheStats.misses += 1;
+  cacheStats.lastFetchAt = now;
+  cacheStats.lastFetchKey = key;
+  notifyCacheListeners();
   return { value, fromCache: false as const };
+}
+
+function clearContextCache() {
+  contextCache.clear();
+  notifyCacheListeners();
+}
+
+function getCacheEntryExpiry(lat: number, lon: number): number | null {
+  const e = contextCache.get(cacheKey(lat, lon));
+  return e ? e.expiresAt : null;
 }
 
 function timeoutPromise<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -179,6 +219,11 @@ function Demo() {
   const [backoffRemaining, setBackoffRemaining] = useState(0);
   const [contextCacheHit, setContextCacheHit] = useState(false);
   const [debugCopied, setDebugCopied] = useState(false);
+  const [debugShared, setDebugShared] = useState(false);
+  const [cacheCleared, setCacheCleared] = useState(false);
+  const [cacheTick, setCacheTick] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
   const lastPickRef = useRef<SavedCity | null>(null);
 
@@ -186,6 +231,28 @@ function Demo() {
     setEmbedded(isInIframe());
     setIframeReason(getIframePermissionsReason());
   }, []);
+
+  // Subscribe to cache stat changes
+  useEffect(() => {
+    const fn = () => setCacheTick((t) => t + 1);
+    cacheListeners.add(fn);
+    return () => { cacheListeners.delete(fn); };
+  }, []);
+
+  // Tick once a second so the TTL countdown updates live
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const cacheTtlSecondsLeft = useMemo(() => {
+    if (!currentCoords) return null;
+    const exp = getCacheEntryExpiry(currentCoords.lat, currentCoords.lon);
+    if (!exp) return null;
+    return Math.max(0, Math.ceil((exp - nowTick) / 1000));
+    // cacheTick triggers re-eval after clear/refresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentCoords, nowTick, cacheTick]);
 
   const compositeState = useMemo(() => describeState(ctx), [ctx]);
 
@@ -260,6 +327,7 @@ function Demo() {
           const cached = await getLiveContextCached(latitude, longitude);
           const res = cached.value;
           setContextCacheHit(cached.fromCache);
+          setCurrentCoords({ lat: latitude, lon: longitude });
           setCtx(res.context);
           setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
           const pick: SavedCity = { label: res.resolvedCity, lat: latitude, lon: longitude, source: "gps" };
@@ -302,6 +370,7 @@ function Demo() {
       const cached = await getLiveContextCached(city.lat, city.lon);
       const res = cached.value;
       setContextCacheHit(cached.fromCache);
+      setCurrentCoords({ lat: city.lat, lon: city.lon });
       setCtx(res.context);
       setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
       const pick: SavedCity = {
@@ -313,6 +382,11 @@ function Demo() {
       };
       lastPickRef.current = pick;
       persistCity(pick);
+      // Persist search query/source separately so the search box prefills
+      // correctly even when the selected city came from URL/quick/gps later.
+      if (opts.source === "search" && opts.query && opts.query.trim()) {
+        persistSearch({ query: opts.query, source: "search", savedAt: Date.now() });
+      }
       // sync URL so the link is shareable
       try {
         const url = new URL(window.location.href);
@@ -337,6 +411,11 @@ function Demo() {
     async function boot() {
       try {
         if (typeof window !== "undefined") {
+          // Always prefill the search box from its own saved key first.
+          const savedSearch = loadSavedSearch();
+          if (savedSearch?.query) {
+            setSearchQ(savedSearch.query);
+          }
           const params = new URLSearchParams(window.location.search);
           const lat = parseFloat(params.get("lat") ?? "");
           const lon = parseFloat(params.get("lon") ?? "");
@@ -371,11 +450,9 @@ function Demo() {
           const saved = loadSavedCity();
           if (saved) {
             if (cancelled) return;
-            // Prefill the search box if last selection came from search
-            if (saved.source === "search" && saved.query) {
-              setSearchQ(saved.query);
-            } else if (saved.source === "search") {
-              setSearchQ(saved.label);
+            // Fallback to the city record if no separate saved-search exists yet
+            if (!savedSearch?.query && saved.source === "search") {
+              setSearchQ(saved.query || saved.label);
             }
             await useCity(saved, { source: saved.source, query: saved.query });
             return;
@@ -459,6 +536,59 @@ function Demo() {
     } catch {
       window.prompt("Copy this debug info:", text);
     }
+  }
+
+  function buildDemoLink(): string {
+    if (typeof window === "undefined") return "/demo";
+    const url = new URL(window.location.origin + "/demo");
+    const pick = lastPickRef.current;
+    if (pick) {
+      url.searchParams.set("lat", String(pick.lat));
+      url.searchParams.set("lon", String(pick.lon));
+      url.searchParams.set("city", pick.label);
+    } else {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("lat") && params.get("lon")) url.search = params.toString();
+    }
+    return url.toString();
+  }
+
+  async function shareDebugInfo() {
+    let perm = "";
+    try {
+      const p = await (navigator as any).permissions?.query?.({ name: "geolocation" as PermissionName });
+      if (p?.state) perm = `\nPermissions API state: ${p.state}`;
+    } catch {}
+    const debug = buildGeoDebugInfo({ locError, iframeReason }) + perm;
+    const link = buildDemoLink();
+    const message =
+      `Hi — I hit an issue on City Wallet /demo.\n\n` +
+      `Reproduce here: ${link}\n\n` +
+      `--- Debug info ---\n${debug}`;
+    try {
+      if (typeof navigator !== "undefined" && (navigator as any).share) {
+        await (navigator as any).share({
+          title: "City Wallet — debug report",
+          text: message,
+          url: link,
+        });
+        return;
+      }
+    } catch {}
+    try {
+      await navigator.clipboard.writeText(message);
+      setDebugShared(true);
+      setTimeout(() => setDebugShared(false), 2000);
+    } catch {
+      window.prompt("Copy this debug report:", message);
+    }
+  }
+
+  function handleClearCache() {
+    clearContextCache();
+    setContextCacheHit(false);
+    setCacheCleared(true);
+    setTimeout(() => setCacheCleared(false), 1500);
   }
 
   function update<K extends keyof CityContext>(k: K, v: CityContext[K]) {
@@ -613,6 +743,13 @@ function Demo() {
                         {debugCopied ? "Copied ✓" : "Copy debug info"}
                       </button>
                       <button
+                        onClick={shareDebugInfo}
+                        className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
+                        title="Share a prefilled message with the debug info and a /demo URL for the current city"
+                      >
+                        {debugShared ? "Shared ✓" : "Share debug info"}
+                      </button>
+                      <button
                         onClick={() => setShowBlockedPanel(false)}
                         className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-secondary"
                       >
@@ -668,6 +805,46 @@ function Demo() {
                 {loading ? "Generating…" : "Regenerate offer"}
               </button>
               {source && <p className="mt-2 text-[10px] uppercase tracking-widest text-muted-foreground">source: {source}</p>}
+            </Panel>
+
+            <Panel title="Live context cache" subtitle={`TTL ${Math.round(CONTEXT_TTL_MS / 1000)}s · per city`}>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <Stat label="Hits" value={String(cacheStats.hits)} tone="success" />
+                <Stat label="Misses" value={String(cacheStats.misses)} />
+                <Stat
+                  label="Entries"
+                  value={String(contextCache.size)}
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                Last fetch:{" "}
+                {cacheStats.lastFetchAt
+                  ? `${Math.max(0, Math.round((nowTick - cacheStats.lastFetchAt) / 1000))}s ago`
+                  : "—"}
+                {cacheStats.lastFetchKey ? ` · ${cacheStats.lastFetchKey}` : ""}
+              </p>
+              {cacheTtlSecondsLeft !== null && (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Current city expires in{" "}
+                  <span className="font-medium text-foreground">
+                    {cacheTtlSecondsLeft}s
+                  </span>
+                </p>
+              )}
+              <div className="mt-3 flex items-center gap-2">
+                <button
+                  onClick={handleClearCache}
+                  className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
+                  title="Clear all cached live-context entries"
+                >
+                  {cacheCleared ? "Cleared ✓" : "Clear cache"}
+                </button>
+                <span className="text-[10px] text-muted-foreground">
+                  Forces fresh weather + merchant data on next pick
+                </span>
+              </div>
+              {/* hidden tick references so React re-renders on cache changes */}
+              <span className="sr-only">{cacheTick}</span>
             </Panel>
           </aside>
 
@@ -748,10 +925,31 @@ function Demo() {
                     </p>
                   </div>
                 )}
-                {contextCacheHit && !loading && (
-                  <p className="mb-2 text-[10px] uppercase tracking-widest text-success">
-                    Live context · cached (fast)
-                  </p>
+                {!loading && (contextCacheHit || cacheTtlSecondsLeft !== null) && (
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    {contextCacheHit && (
+                      <span className="text-[10px] uppercase tracking-widest text-success">
+                        Live context · cached (fast)
+                      </span>
+                    )}
+                    {cacheTtlSecondsLeft !== null && cacheTtlSecondsLeft > 0 && (
+                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        TTL {cacheTtlSecondsLeft}s
+                      </span>
+                    )}
+                    {cacheTtlSecondsLeft === 0 && (
+                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        TTL expired
+                      </span>
+                    )}
+                    <button
+                      onClick={handleClearCache}
+                      className="rounded-md border border-border bg-background px-2 py-0.5 text-[10px] font-medium text-foreground hover:bg-secondary"
+                      title="Clear the per-city live context cache to force fresh weather + merchant data"
+                    >
+                      {cacheCleared ? "Cleared ✓" : "Clear cache"}
+                    </button>
+                  </div>
                 )}
                 {offer ? (
                   <div className="space-y-3">
@@ -868,6 +1066,17 @@ function Select({ label, value, onChange, options }: { label: string; value: str
 
 function Tag({ children }: { children: React.ReactNode }) {
   return <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-xs">{children}</span>;
+}
+
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "success" }) {
+  return (
+    <div className="rounded-lg border border-border bg-background p-2">
+      <p className="text-[9px] uppercase tracking-widest text-muted-foreground">{label}</p>
+      <p className={`mt-0.5 text-base font-semibold ${tone === "success" ? "text-success" : "text-foreground"}`}>
+        {value}
+      </p>
+    </div>
+  );
 }
 
 function FlowStep({ done, active, children }: { done: boolean; active?: boolean; children: React.ReactNode }) {
