@@ -5,6 +5,8 @@ import { fetchLiveContext } from "@/server/live-context";
 import { generateOffer } from "@/server/generate-offer";
 import { DEFAULT_MERCHANT_RULE, type CityContext, type GeneratedOffer, type NearbyMerchant } from "@/lib/context-types";
 import { WorldMapPicker } from "@/components/WorldMapPicker";
+import { acceptOffer, dismissOffer, recordOffer, type OfferSignal } from "@/server/offers";
+import { composeSignalsClient } from "@/lib/compose-signals";
 import {
   addToHistory,
   addToWallet,
@@ -22,6 +24,9 @@ type LiveOffer = {
   offer: GeneratedOffer;
   source: string;
   generatedAt: number;
+  token?: string;
+  signals?: OfferSignal[];
+  txnsPerHour?: number;
 };
 
 type Status =
@@ -61,6 +66,18 @@ function formatCountdown(ms: number): string {
   const m = Math.floor(total / 60);
   const s = total % 60;
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function signalIcon(kind: OfferSignal["kind"]): string {
+  switch (kind) {
+    case "weather": return "🌤";
+    case "time": return "⏰";
+    case "density": return "📉";
+    case "distance": return "📍";
+    case "event": return "🎉";
+    case "intent": return "🧭";
+    default: return "✨";
+  }
 }
 
 export function LiveOffersExperience() {
@@ -175,12 +192,45 @@ export function LiveOffersExperience() {
           });
           if (runId !== cancelRef.current) return;
 
+          // Compose the signal trail that justifies "why this offer right now"
+          const signals = composeSignalsClient({
+            merchant: m,
+            context: merchantContext,
+          });
+          const txnsPerHour = live.densitySignals?.[m.id]?.txnsPerHour;
+
+          // Persist to backend so this offer can be redeemed and tracked
+          let token: string | undefined;
+          try {
+            const recorded = await recordOffer({
+              data: {
+                merchant: m,
+                context: {
+                  city: merchantContext.city,
+                  locality: merchantContext.locality,
+                  tempC: merchantContext.tempC,
+                  condition: merchantContext.condition,
+                  nearbyMerchant: { transactionDensity: m.transactionDensity },
+                },
+                signals,
+                offer: result.offer,
+                source: result.source,
+              },
+            });
+            if (recorded.token) token = recorded.token;
+          } catch (recErr) {
+            console.warn("recordOffer failed (non-fatal)", recErr);
+          }
+
           const liveOffer: LiveOffer = {
             id: `${m.id}-${Date.now()}`,
             merchant: m,
             offer: result.offer,
             source: result.source,
             generatedAt: Date.now(),
+            token,
+            signals,
+            txnsPerHour,
           };
 
           setOffers((prev) => [liveOffer, ...prev]);
@@ -288,6 +338,7 @@ export function LiveOffersExperience() {
         offer: o.offer,
         merchant: o.merchant,
         context,
+        token: o.token,
       })
     );
     toast.success(`Saved to wallet · ${o.merchant.name}`, {
@@ -297,6 +348,9 @@ export function LiveOffersExperience() {
 
   const handleClaim = useCallback((o: LiveOffer) => {
     handleSaveToWallet(o);
+    if (o.token) {
+      acceptOffer({ data: { token: o.token } }).catch((e) => console.warn("acceptOffer failed", e));
+    }
   }, [handleSaveToWallet]);
 
   const togglePrivacy = useCallback(() => {
@@ -670,7 +724,30 @@ function OfferCard({
         <span>· {merchant.category}</span>
         <span>· {merchant.distanceM}m</span>
         <span>· valid {offer.validForMinutes} min</span>
+        {typeof liveOffer.txnsPerHour === "number" && (
+          <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-foreground">
+            Payone · ~{liveOffer.txnsPerHour} txn/h
+          </span>
+        )}
       </div>
+      {liveOffer.signals && liveOffer.signals.length > 0 && (
+        <div className="mt-3 rounded-lg border border-border bg-secondary/40 p-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+            Why this offer right now
+          </p>
+          <ul className="mt-1.5 flex flex-wrap gap-1.5">
+            {liveOffer.signals.map((s) => (
+              <li
+                key={s.kind}
+                title={s.detail}
+                className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-foreground"
+              >
+                {signalIcon(s.kind)} {s.label}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="text-sm">
           <span className="font-display text-base font-semibold text-foreground">€{offer.priceAfter.toFixed(2)}</span>
