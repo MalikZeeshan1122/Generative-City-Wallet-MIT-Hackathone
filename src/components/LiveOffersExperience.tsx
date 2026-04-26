@@ -129,9 +129,11 @@ export function LiveOffersExperience() {
   useEffect(() => {
     setPrivacyModeState(getPrivacyMode());
     setHistory(getHistory());
+    setDebugLog(getDebugLog());
     return subscribeStorage(() => {
       setHistory(getHistory());
       setPrivacyModeState(getPrivacyMode());
+      setDebugLog(getDebugLog());
     });
   }, []);
 
