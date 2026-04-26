@@ -37,7 +37,8 @@ const QUICK_CITIES: { label: string; lat: number; lon: number }[] = [
 
 const LAST_CITY_KEY = "citywallet:lastCity:v1";
 
-type SavedCity = { label: string; lat: number; lon: number };
+type CitySource = "quick" | "search" | "gps" | "url";
+type SavedCity = { label: string; lat: number; lon: number; source?: CitySource; query?: string };
 
 function loadSavedCity(): SavedCity | null {
   if (typeof window === "undefined") return null;
@@ -60,6 +61,28 @@ function loadSavedCity(): SavedCity | null {
 function persistCity(c: SavedCity) {
   if (typeof window === "undefined") return;
   try { window.localStorage.setItem(LAST_CITY_KEY, JSON.stringify(c)); } catch {}
+}
+
+// In-memory cache for live context per city, with TTL.
+const CONTEXT_TTL_MS = 5 * 60 * 1000; // 5 minutes
+type CachedContext = {
+  expiresAt: number;
+  value: Awaited<ReturnType<typeof fetchLiveContext>>;
+};
+const contextCache = new Map<string, CachedContext>();
+function cacheKey(lat: number, lon: number) {
+  return `${lat.toFixed(3)},${lon.toFixed(3)}`;
+}
+async function getLiveContextCached(lat: number, lon: number) {
+  const key = cacheKey(lat, lon);
+  const hit = contextCache.get(key);
+  const now = Date.now();
+  if (hit && hit.expiresAt > now) {
+    return { value: hit.value, fromCache: true as const };
+  }
+  const value = await fetchLiveContext({ data: { lat, lon } });
+  contextCache.set(key, { expiresAt: now + CONTEXT_TTL_MS, value });
+  return { value, fromCache: false as const };
 }
 
 function timeoutPromise<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -91,6 +114,47 @@ function getIframePermissionsReason(): string | null {
   return "This page is running inside an <iframe>. Browsers (and Permissions-Policy) often block geolocation in framed contexts unless the parent page explicitly allows it.";
 }
 
+function buildGeoDebugInfo(extra: { locError?: string; iframeReason?: string | null }): string {
+  const lines: string[] = [];
+  const now = new Date().toISOString();
+  lines.push(`# City Wallet — Geolocation debug (${now})`);
+  if (typeof window !== "undefined") {
+    lines.push(`URL: ${window.location.href}`);
+  }
+  if (typeof navigator !== "undefined") {
+    lines.push(`UserAgent: ${navigator.userAgent}`);
+    lines.push(`Language: ${navigator.language}`);
+    lines.push(`Online: ${navigator.onLine}`);
+    lines.push(`geolocation API present: ${!!navigator.geolocation}`);
+  }
+  let inIframe = false;
+  try { inIframe = window.self !== window.top; } catch { inIframe = true; }
+  lines.push(`In iframe: ${inIframe}`);
+  try {
+    const frame = (typeof window !== "undefined" ? window.frameElement : null) as HTMLIFrameElement | null;
+    if (frame) {
+      lines.push(`Frame allow attr: ${frame.getAttribute("allow") ?? "(none)"}`);
+      lines.push(`Frame sandbox attr: ${frame.getAttribute("sandbox") ?? "(none)"}`);
+    } else {
+      lines.push(`Frame element: not accessible (cross-origin or not framed)`);
+    }
+  } catch (e) {
+    lines.push(`Frame element: inaccessible (${e instanceof Error ? e.message : String(e)})`);
+  }
+  if (typeof document !== "undefined" && (document as any).featurePolicy?.allowsFeature) {
+    try {
+      lines.push(`featurePolicy.allowsFeature("geolocation"): ${(document as any).featurePolicy.allowsFeature("geolocation")}`);
+    } catch {}
+  }
+  if (typeof navigator !== "undefined" && (navigator as any).permissions?.query) {
+    // can't await synchronously; note it separately
+    lines.push(`navigator.permissions: available (state queried separately)`);
+  }
+  if (extra.iframeReason) lines.push(`Detected reason: ${extra.iframeReason}`);
+  if (extra.locError) lines.push(`Last error: ${extra.locError}`);
+  return lines.join("\n");
+}
+
 function Demo() {
   const [ctx, setCtx] = useState<CityContext>(STUTTGART_DEFAULT);
   const [rule] = useState<MerchantRule>(DEFAULT_MERCHANT_RULE);
@@ -110,6 +174,11 @@ function Demo() {
   const [searchResults, setSearchResults] = useState<{ label: string; lat: number; lon: number }[]>([]);
   const [genError, setGenError] = useState<string>("");
   const [retryAttempt, setRetryAttempt] = useState(0);
+  const [retryMax, setRetryMax] = useState(1);
+  const [backoffMs, setBackoffMs] = useState(0);
+  const [backoffRemaining, setBackoffRemaining] = useState(0);
+  const [contextCacheHit, setContextCacheHit] = useState(false);
+  const [debugCopied, setDebugCopied] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const lastPickRef = useRef<SavedCity | null>(null);
 
@@ -125,11 +194,14 @@ function Demo() {
     setStage("idle");
     setGenError("");
     const maxAttempts = opts.withRetry ? 4 : 1;
+    setRetryMax(maxAttempts);
     let attempt = 0;
     let lastErr: unknown = null;
     while (attempt < maxAttempts) {
       attempt += 1;
       setRetryAttempt(attempt);
+      setBackoffMs(0);
+      setBackoffRemaining(0);
       try {
         const res = await timeoutPromise(
           generateOffer({ data: { context: next, rule } }),
@@ -141,17 +213,29 @@ function Demo() {
         setGenError("");
         setLoading(false);
         setRetryAttempt(0);
+        setRetryMax(1);
         return;
       } catch (e) {
         lastErr = e;
         if (attempt < maxAttempts) {
           const backoff = Math.min(8000, 600 * 2 ** (attempt - 1));
-          await sleep(backoff);
+          setBackoffMs(backoff);
+          setBackoffRemaining(backoff);
+          const start = Date.now();
+          while (Date.now() - start < backoff) {
+            await sleep(100);
+            setBackoffRemaining(Math.max(0, backoff - (Date.now() - start)));
+          }
+          setBackoffMs(0);
+          setBackoffRemaining(0);
         }
       }
     }
     setLoading(false);
     setRetryAttempt(0);
+    setRetryMax(1);
+    setBackoffMs(0);
+    setBackoffRemaining(0);
     const msg = lastErr instanceof Error ? lastErr.message : "Offer generation failed.";
     setGenError(msg);
   }
@@ -173,10 +257,12 @@ function Demo() {
       async (pos) => {
         try {
           const { latitude, longitude } = pos.coords;
-          const res = await fetchLiveContext({ data: { lat: latitude, lon: longitude } });
+          const cached = await getLiveContextCached(latitude, longitude);
+          const res = cached.value;
+          setContextCacheHit(cached.fromCache);
           setCtx(res.context);
           setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
-          const pick: SavedCity = { label: res.resolvedCity, lat: latitude, lon: longitude };
+          const pick: SavedCity = { label: res.resolvedCity, lat: latitude, lon: longitude, source: "gps" };
           lastPickRef.current = pick;
           persistCity(pick);
           await regenerate(res.context);
@@ -206,14 +292,25 @@ function Demo() {
     );
   }
 
-  async function useCity(city: { label: string; lat: number; lon: number }) {
+  async function useCity(
+    city: { label: string; lat: number; lon: number },
+    opts: { source?: CitySource; query?: string; autoGenerate?: boolean } = {}
+  ) {
     setLocError("");
     setLocating(true);
     try {
-      const res = await fetchLiveContext({ data: { lat: city.lat, lon: city.lon } });
+      const cached = await getLiveContextCached(city.lat, city.lon);
+      const res = cached.value;
+      setContextCacheHit(cached.fromCache);
       setCtx(res.context);
       setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
-      const pick: SavedCity = { label: city.label, lat: city.lat, lon: city.lon };
+      const pick: SavedCity = {
+        label: city.label,
+        lat: city.lat,
+        lon: city.lon,
+        source: opts.source,
+        query: opts.query,
+      };
       lastPickRef.current = pick;
       persistCity(pick);
       // sync URL so the link is shareable
@@ -224,7 +321,9 @@ function Demo() {
         url.searchParams.set("city", city.label);
         window.history.replaceState({}, "", url.toString());
       } catch {}
-      await regenerate(res.context);
+      if (opts.autoGenerate !== false) {
+        await regenerate(res.context);
+      }
     } catch (e: any) {
       setLocError(e?.message ?? "Failed to fetch live context.");
     } finally {
@@ -241,16 +340,44 @@ function Demo() {
           const params = new URLSearchParams(window.location.search);
           const lat = parseFloat(params.get("lat") ?? "");
           const lon = parseFloat(params.get("lon") ?? "");
-          const label = params.get("city") || "Shared location";
+          const cityParam = params.get("city");
+          const label = cityParam || "Shared location";
           if (Number.isFinite(lat) && Number.isFinite(lon)) {
             if (cancelled) return;
-            await useCity({ label, lat, lon });
+            await useCity({ label, lat, lon }, { source: "url", query: cityParam ?? undefined });
             return;
+          }
+          // Allow ?city=Berlin without coords by resolving via Nominatim.
+          if (cityParam && cityParam.trim()) {
+            try {
+              const r = await fetch(
+                `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cityParam)}&format=json&limit=1`,
+                { headers: { "Accept": "application/json" } }
+              );
+              if (r.ok) {
+                const j: any[] = await r.json();
+                const first = j?.[0];
+                if (first && Number.isFinite(parseFloat(first.lat)) && Number.isFinite(parseFloat(first.lon))) {
+                  if (cancelled) return;
+                  await useCity(
+                    { label: cityParam, lat: parseFloat(first.lat), lon: parseFloat(first.lon) },
+                    { source: "url", query: cityParam }
+                  );
+                  return;
+                }
+              }
+            } catch {}
           }
           const saved = loadSavedCity();
           if (saved) {
             if (cancelled) return;
-            await useCity(saved);
+            // Prefill the search box if last selection came from search
+            if (saved.source === "search" && saved.query) {
+              setSearchQ(saved.query);
+            } else if (saved.source === "search") {
+              setSearchQ(saved.label);
+            }
+            await useCity(saved, { source: saved.source, query: saved.query });
             return;
           }
         }
@@ -318,6 +445,22 @@ function Demo() {
     }
   }
 
+  async function copyDebugInfo() {
+    let perm = "";
+    try {
+      const p = await (navigator as any).permissions?.query?.({ name: "geolocation" as PermissionName });
+      if (p?.state) perm = `\nPermissions API state: ${p.state}`;
+    } catch {}
+    const text = buildGeoDebugInfo({ locError, iframeReason }) + perm;
+    try {
+      await navigator.clipboard.writeText(text);
+      setDebugCopied(true);
+      setTimeout(() => setDebugCopied(false), 2000);
+    } catch {
+      window.prompt("Copy this debug info:", text);
+    }
+  }
+
   function update<K extends keyof CityContext>(k: K, v: CityContext[K]) {
     const next = { ...ctx, [k]: v };
     setCtx(next);
@@ -377,7 +520,7 @@ function Demo() {
                     {QUICK_CITIES.map((c) => (
                       <button
                         key={c.label}
-                        onClick={() => useCity(c)}
+                        onClick={() => useCity(c, { source: "quick" })}
                         disabled={locating || loading}
                         className="rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground transition hover:bg-secondary disabled:opacity-60"
                       >
@@ -422,8 +565,12 @@ function Demo() {
                           <button
                             onClick={() => {
                               setSearchResults([]);
-                              setSearchQ(r.label.split(",")[0] ?? r.label);
-                              void useCity({ label: r.label.split(",")[0] ?? r.label, lat: r.lat, lon: r.lon });
+                              const shortLabel = r.label.split(",")[0] ?? r.label;
+                              setSearchQ(shortLabel);
+                              void useCity(
+                                { label: shortLabel, lat: r.lat, lon: r.lon },
+                                { source: "search", query: searchQ || shortLabel }
+                              );
                             }}
                             className="block w-full truncate px-2.5 py-1.5 text-left text-xs hover:bg-secondary"
                             title={r.label}
@@ -458,6 +605,13 @@ function Demo() {
                       >
                         Open in new tab
                       </a>
+                      <button
+                        onClick={copyDebugInfo}
+                        className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
+                        title="Copy browser & iframe permission details to share when reporting an issue"
+                      >
+                        {debugCopied ? "Copied ✓" : "Copy debug info"}
+                      </button>
                       <button
                         onClick={() => setShowBlockedPanel(false)}
                         className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-secondary"
@@ -563,8 +717,41 @@ function Demo() {
                     </button>
                   </div>
                 )}
-                {loading && retryAttempt > 1 && !genError && (
-                  <p className="mb-2 text-[11px] text-muted-foreground">Retrying… attempt {retryAttempt} of 4</p>
+                {loading && (
+                  <div className="mb-3 rounded-lg border border-border bg-secondary/40 p-3" role="status" aria-live="polite">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
+                        Generating offer
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Attempt {Math.max(1, retryAttempt)}{retryMax > 1 ? ` of ${retryMax}` : ""}
+                      </p>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-background">
+                      <div
+                        className={`h-full ${backoffMs > 0 ? "bg-brand/60" : "bg-brand animate-pulse"}`}
+                        style={{
+                          width:
+                            backoffMs > 0
+                              ? `${Math.max(0, 100 - (backoffRemaining / backoffMs) * 100)}%`
+                              : "100%",
+                          transition: "width 120ms linear",
+                        }}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      {backoffMs > 0
+                        ? `Backing off ~${(backoffRemaining / 1000).toFixed(1)}s before retry…`
+                        : retryAttempt > 1
+                        ? "Retrying request to the offer engine…"
+                        : "Calling the offer engine (12s timeout)…"}
+                    </p>
+                  </div>
+                )}
+                {contextCacheHit && !loading && (
+                  <p className="mb-2 text-[10px] uppercase tracking-widest text-success">
+                    Live context · cached (fast)
+                  </p>
                 )}
                 {offer ? (
                   <div className="space-y-3">
