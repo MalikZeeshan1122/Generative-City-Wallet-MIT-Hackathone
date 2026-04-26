@@ -275,36 +275,41 @@ async function fetchNearbyMerchants(
   }
 }
 
-export const fetchLiveContext = createServerFn({ method: "POST" })
-  .inputValidator(
-    (d: {
-      lat: number;
-      lon: number;
-      radiusM?: number;
-      privacyMode?: boolean;
-      consent?: {
-        location?: boolean;
-        movement?: boolean;
-        weather?: boolean;
-        telemetry?: boolean;
-      };
-    }) => d
-  )
-  .handler(async ({ data }): Promise<{
-    context: CityContext;
-    resolvedCity: string;
-    locality?: string;
-    merchants: NearbyMerchant[];
-    merchantsError?: string;
-    densitySignals: Record<string, { txnsPerHour: number; baseline: number }>;
-    consentApplied: { location: boolean; movement: boolean; weather: boolean };
-    requestStatus: {
-      weather: "ran" | "skipped" | "failed";
-      geocoding: "ran" | "skipped" | "failed";
-      overpass: "ran" | "skipped" | "failed" | "fallback";
-      intent: "ran" | "skipped";
-    };
-  }> => {
+export type LiveContextInput = {
+  lat: number;
+  lon: number;
+  radiusM?: number;
+  privacyMode?: boolean;
+  consent?: {
+    location?: boolean;
+    movement?: boolean;
+    weather?: boolean;
+    telemetry?: boolean;
+  };
+};
+
+export type LiveContextResult = {
+  context: CityContext;
+  resolvedCity: string;
+  locality?: string;
+  merchants: NearbyMerchant[];
+  merchantsError?: string;
+  densitySignals: Record<string, { txnsPerHour: number; baseline: number }>;
+  consentApplied: { location: boolean; movement: boolean; weather: boolean };
+  requestStatus: {
+    weather: "ran" | "skipped" | "failed";
+    geocoding: "ran" | "skipped" | "failed";
+    overpass: "ran" | "skipped" | "failed" | "fallback";
+    intent: "ran" | "skipped";
+  };
+};
+
+/**
+ * Pure handler — exported so tests can invoke it directly without going
+ * through the TanStack server-fn HTTP wrapper. The createServerFn below is
+ * a thin shell that calls this function with the parsed input.
+ */
+export async function computeLiveContext(data: LiveContextInput): Promise<LiveContextResult> {
     const { lat, lon, radiusM = 400, privacyMode = false, consent } = data;
     // Default to "all on" so existing callers don't break. Each flag, if false,
     // disables the corresponding context input on the server.
@@ -449,4 +454,8 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
       consentApplied: { location: allowLocation, weather: allowWeather, movement: allowMovement },
       requestStatus,
     };
-  });
+}
+
+export const fetchLiveContext = createServerFn({ method: "POST" })
+  .inputValidator((d: LiveContextInput) => d)
+  .handler(async ({ data }) => computeLiveContext(data));
