@@ -2,6 +2,7 @@ import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
 import jsPDF from "jspdf";
+import { toast } from "sonner";
 import {
   STUTTGART_DEFAULT,
   type CityContext,
@@ -111,6 +112,7 @@ function formatWalkTime(m: number): string {
 /* ===== localStorage persistence ===== */
 const PREFS_KEY = "city-wallet:merchant-prefs:v1";
 const ANALYTICS_KEY = "city-wallet:merchant-analytics:v1";
+const PDF_PREFS_KEY = "city-wallet:merchant-pdf-prefs:v1";
 
 type StoredPrefs = {
   radius?: number;
@@ -148,6 +150,35 @@ function loadAnalytics(): Analytics {
 function saveAnalytics(a: Analytics) {
   if (typeof window === "undefined") return;
   try { window.localStorage.setItem(ANALYTICS_KEY, JSON.stringify(a)); } catch { /* ignore */ }
+}
+
+/* ===== PDF export prefs ===== */
+type PdfPrefs = {
+  includeRules: boolean;
+  includeContext: boolean;
+  includeActions: boolean;
+  includeWhyNow: boolean;
+};
+const DEFAULT_PDF_PREFS: PdfPrefs = {
+  includeRules: true,
+  includeContext: true,
+  includeActions: true,
+  includeWhyNow: true,
+};
+function loadPdfPrefs(): PdfPrefs {
+  if (typeof window === "undefined") return DEFAULT_PDF_PREFS;
+  try {
+    const raw = window.localStorage.getItem(PDF_PREFS_KEY);
+    if (!raw) return DEFAULT_PDF_PREFS;
+    const p = JSON.parse(raw) as Partial<PdfPrefs>;
+    return { ...DEFAULT_PDF_PREFS, ...p };
+  } catch {
+    return DEFAULT_PDF_PREFS;
+  }
+}
+function savePdfPrefs(p: PdfPrefs) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(PDF_PREFS_KEY, JSON.stringify(p)); } catch { /* ignore */ }
 }
 
 function Merchant() {
