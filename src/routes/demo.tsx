@@ -411,6 +411,11 @@ function Demo() {
     async function boot() {
       try {
         if (typeof window !== "undefined") {
+          // Always prefill the search box from its own saved key first.
+          const savedSearch = loadSavedSearch();
+          if (savedSearch?.query) {
+            setSearchQ(savedSearch.query);
+          }
           const params = new URLSearchParams(window.location.search);
           const lat = parseFloat(params.get("lat") ?? "");
           const lon = parseFloat(params.get("lon") ?? "");
@@ -445,11 +450,9 @@ function Demo() {
           const saved = loadSavedCity();
           if (saved) {
             if (cancelled) return;
-            // Prefill the search box if last selection came from search
-            if (saved.source === "search" && saved.query) {
-              setSearchQ(saved.query);
-            } else if (saved.source === "search") {
-              setSearchQ(saved.label);
+            // Fallback to the city record if no separate saved-search exists yet
+            if (!savedSearch?.query && saved.source === "search") {
+              setSearchQ(saved.query || saved.label);
             }
             await useCity(saved, { source: saved.source, query: saved.query });
             return;
