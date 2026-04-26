@@ -37,7 +37,11 @@ const CATEGORY_MAP: Record<string, string> = {
   food_court: "food court",
 };
 
-async function fetchNearbyMerchants(lat: number, lon: number, radiusM: number): Promise<NearbyMerchant[]> {
+async function fetchNearbyMerchants(
+  lat: number,
+  lon: number,
+  radiusM: number
+): Promise<{ merchants: NearbyMerchant[]; error?: string }> {
   const query = `[out:json][timeout:8];(
     node["amenity"~"cafe|restaurant|fast_food|bakery|bar|pub|ice_cream"](around:${radiusM},${lat},${lon});
   );out body 30;`;
@@ -47,7 +51,7 @@ async function fetchNearbyMerchants(lat: number, lon: number, radiusM: number): 
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: "data=" + encodeURIComponent(query),
     });
-    if (!r.ok) return [];
+    if (!r.ok) return { merchants: [], error: `Overpass API responded ${r.status}` };
     const j = await r.json();
     const elems: any[] = j.elements ?? [];
     const list: NearbyMerchant[] = elems
@@ -66,10 +70,10 @@ async function fetchNearbyMerchants(lat: number, lon: number, radiusM: number): 
       })
       .sort((a, b) => a.distanceM - b.distanceM)
       .slice(0, 8);
-    return list;
+    return { merchants: list };
   } catch (e) {
     console.error("overpass fetch failed", e);
-    return [];
+    return { merchants: [], error: e instanceof Error ? e.message : "Network error contacting OpenStreetMap" };
   }
 }
 
