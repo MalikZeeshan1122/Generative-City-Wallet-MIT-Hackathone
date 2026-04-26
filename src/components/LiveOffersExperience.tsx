@@ -1182,3 +1182,150 @@ function FloatingOffer({
     </div>
   );
 }
+
+// ===== Source badge =====
+// Translates the raw source string from the offer engine into a friendly
+// label so the user can see whether a card came from the AI or a fallback.
+function SourceBadge({ source }: { source: string }) {
+  const map: Record<string, { label: string; cls: string; title: string }> = {
+    ai: { label: "✨ AI", cls: "bg-brand-soft text-brand", title: "Generated live by the AI gateway" },
+    timeout: { label: "⏱ Fallback", cls: "bg-warning/15 text-warning", title: "AI gateway timed out after 10s — using fallback offer" },
+    "rate-limited": { label: "🚦 Fallback", cls: "bg-warning/15 text-warning", title: "AI gateway rate-limited — using fallback offer" },
+    credits: { label: "💳 Fallback", cls: "bg-warning/15 text-warning", title: "AI credits exhausted — using fallback offer" },
+    "ai-error": { label: "⚠️ Fallback", cls: "bg-warning/15 text-warning", title: "AI gateway error — using fallback offer" },
+    "no-tool-call": { label: "⚠️ Fallback", cls: "bg-warning/15 text-warning", title: "AI returned no tool call — using fallback offer" },
+    "fallback-no-key": { label: "🔑 Fallback", cls: "bg-warning/15 text-warning", title: "AI key not configured — using fallback offer" },
+    exception: { label: "⚠️ Fallback", cls: "bg-warning/15 text-warning", title: "AI gateway threw — using fallback offer" },
+  };
+  const entry = map[source] ?? { label: source, cls: "bg-secondary text-foreground", title: `Source: ${source}` };
+  return (
+    <span
+      title={entry.title}
+      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${entry.cls}`}
+    >
+      {entry.label}
+    </span>
+  );
+}
+
+// ===== Debug drawer =====
+// Renders a chronological log of every regeneration attempt. Each entry shows
+// the exact context inputs the engine saw, whether it hit the live-context
+// cache, and which consent-gated requests were skipped.
+function DebugDrawer({ entries, onClear }: { entries: DebugEntry[]; onClear: () => void }) {
+  return (
+    <div className="mt-3 rounded-xl border border-border bg-card p-4 shadow-card">
+      <div className="mb-3 flex items-center justify-between">
+        <p className="font-display text-xs font-semibold uppercase tracking-widest text-brand">
+          Debug · regeneration log
+        </p>
+        <button
+          onClick={onClear}
+          className="rounded-md border border-border bg-background px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-secondary"
+        >
+          Clear
+        </button>
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          No regeneration attempts yet. Toggle a consent switch or pick a city to see live entries.
+        </p>
+      ) : (
+        <ul className="max-h-[360px] space-y-2 overflow-y-auto pr-1">
+          {entries.map((e) => (
+            <li
+              key={e.id}
+              className="rounded-md border border-border bg-background/50 p-2.5 text-[11px] text-foreground"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium">
+                  {e.kind === "context" && "🛰 "}
+                  {e.kind === "generate" && "✨ "}
+                  {e.kind === "refresh" && "🔄 "}
+                  {e.kind === "retry" && "🔁 "}
+                  {e.kind === "consent" && "🔐 "}
+                  {e.summary}
+                </span>
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  {new Date(e.timestamp).toLocaleTimeString()}
+                </span>
+              </div>
+              {(e.inputs || e.cache || e.requestStatus || e.consent) && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
+                  {e.cache && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 font-medium ${
+                        e.cache === "hit" ? "bg-success/15 text-success" : "bg-brand-soft text-brand"
+                      }`}
+                    >
+                      cache: {e.cache}
+                    </span>
+                  )}
+                  {e.inputs?.tempC !== undefined && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      🌡 {e.inputs.tempC}°C · {e.inputs.condition}
+                    </span>
+                  )}
+                  {e.inputs?.hour !== undefined && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      🕒 {e.inputs.weekday} {String(e.inputs.hour).padStart(2, "0")}:00
+                    </span>
+                  )}
+                  {e.inputs?.density !== undefined && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      📉 density {(e.inputs.density * 100).toFixed(0)}%
+                    </span>
+                  )}
+                  {e.inputs?.intent && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      🧭 {e.inputs.intent}
+                    </span>
+                  )}
+                  {e.inputs?.merchant && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      🏪 {e.inputs.merchant}
+                    </span>
+                  )}
+                  {e.source && (
+                    <span className="rounded-full bg-brand-soft px-1.5 py-0.5 text-brand">
+                      source: {e.source}
+                      {typeof e.durationMs === "number" && ` · ${e.durationMs}ms`}
+                    </span>
+                  )}
+                  {e.requestStatus &&
+                    Object.entries(e.requestStatus).map(([k, v]) => (
+                      <span
+                        key={k}
+                        className={`rounded-full px-1.5 py-0.5 ${
+                          v === "skipped"
+                            ? "bg-muted text-muted-foreground"
+                            : v === "failed"
+                            ? "bg-warning/15 text-warning"
+                            : v === "fallback"
+                            ? "bg-brand-soft text-brand"
+                            : "bg-success/10 text-success"
+                        }`}
+                      >
+                        {k}: {v}
+                      </span>
+                    ))}
+                  {e.consent &&
+                    Object.entries(e.consent).map(([k, v]) => (
+                      <span
+                        key={`c-${k}`}
+                        className={`rounded-full px-1.5 py-0.5 ${
+                          v ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {k}: {v ? "on" : "off"}
+                      </span>
+                    ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
