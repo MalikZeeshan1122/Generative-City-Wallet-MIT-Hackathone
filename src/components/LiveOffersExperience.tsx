@@ -10,6 +10,7 @@ import { composeSignalsClient } from "@/lib/compose-signals";
 import {
   addToHistory,
   addToWallet,
+  getConsent,
   getHistory,
   getPrivacyMode,
   setPrivacyMode as persistPrivacyMode,
@@ -127,10 +128,37 @@ export function LiveOffersExperience() {
 
     // Read privacy mode at run-time so toggling takes effect on next run
     const isPrivate = typeof window !== "undefined" ? getPrivacyMode() : false;
+    // Read granular consent at run-time — same reason. Each flag gates a
+    // specific server-side input.
+    const consent = typeof window !== "undefined" ? getConsent() : undefined;
+
+    // If location consent is withdrawn, we cannot meaningfully fetch nearby
+    // merchants. Bail with a helpful message instead of pretending.
+    if (consent && !consent.location) {
+      setStatus({
+        kind: "denied",
+        reason:
+          "Location consent is off. Re-enable it in the Privacy panel below to see live nearby offers.",
+      });
+      return;
+    }
 
     try {
       const live = await fetchLiveContext({
-        data: { lat, lon, radiusM: 600, privacyMode: isPrivate },
+        data: {
+          lat,
+          lon,
+          radiusM: 600,
+          privacyMode: isPrivate,
+          consent: consent
+            ? {
+                location: consent.location,
+                movement: consent.movement,
+                weather: consent.weather,
+                telemetry: consent.telemetry,
+              }
+            : undefined,
+        },
       });
       if (runId !== cancelRef.current) return;
 
@@ -196,6 +224,7 @@ export function LiveOffersExperience() {
           const signals = composeSignalsClient({
             merchant: m,
             context: merchantContext,
+            consent,
           });
           const txnsPerHour = live.densitySignals?.[m.id]?.txnsPerHour;
 
