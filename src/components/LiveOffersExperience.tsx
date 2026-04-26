@@ -712,7 +712,30 @@ function OfferCard({
         <span>· {merchant.category}</span>
         <span>· {merchant.distanceM}m</span>
         <span>· valid {offer.validForMinutes} min</span>
+        {typeof liveOffer.txnsPerHour === "number" && (
+          <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] font-medium text-foreground">
+            Payone · ~{liveOffer.txnsPerHour} txn/h
+          </span>
+        )}
       </div>
+      {liveOffer.signals && liveOffer.signals.length > 0 && (
+        <div className="mt-3 rounded-lg border border-border bg-secondary/40 p-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+            Why this offer right now
+          </p>
+          <ul className="mt-1.5 flex flex-wrap gap-1.5">
+            {liveOffer.signals.map((s) => (
+              <li
+                key={s.kind}
+                title={s.detail}
+                className="rounded-full border border-border bg-background px-2 py-0.5 text-[10px] text-foreground"
+              >
+                {signalIcon(s.kind)} {s.label}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="text-sm">
           <span className="font-display text-base font-semibold text-foreground">€{offer.priceAfter.toFixed(2)}</span>
