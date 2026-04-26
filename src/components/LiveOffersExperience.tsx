@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "@tanstack/react-router";
-import { fetchLiveContext } from "../server/live-context";
+import { fetchLiveContext, clearGeocodeCache } from "../server/live-context";
+import type { LiveContextResult } from "../server/live-context";
 import { generateOffer } from "@/server/generate-offer";
 import { DEFAULT_MERCHANT_RULE, type CityContext, type GeneratedOffer, type NearbyMerchant } from "@/lib/context-types";
 import { WorldMapPicker } from "@/components/WorldMapPicker";
@@ -116,6 +117,11 @@ export function LiveOffersExperience() {
   const [genStates, setGenStates] = useState<Record<string, GenState>>({});
   const [debugOpen, setDebugOpen] = useState(false);
   const [debugLog, setDebugLog] = useState<DebugEntry[]>([]);
+  // Latest raw + sanitized geocoding payload from the server, used by the
+  // geocoding debug drawer so the user can see exactly what Nominatim
+  // returned and what `toLatin` made of it.
+  const [geocoding, setGeocoding] = useState<LiveContextResult["geocoding"] | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
   // Track failed/timed-out attempts per merchant so the retry button only
   // re-runs generation for cards that actually need it.
   const [failedMerchants, setFailedMerchants] = useState<NearbyMerchant[]>([]);
@@ -328,6 +334,7 @@ export function LiveOffersExperience() {
       setLastContextSnapshot(live.context);
       setContextExpiresAt(live.expiresAt ?? null);
       setContextCacheHit(live.cached ?? null);
+      setGeocoding(live.geocoding ?? null);
 
       // Record this regeneration attempt in the debug log: exact context
       // inputs used, cache hit/miss, consent + per-request skips.
