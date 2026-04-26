@@ -14,13 +14,21 @@ type Stats = {
   revenue: number;
   series: Series[];
 };
-type Activity = { event: string; merchant_name: string | null; city: string | null; occurred_at: string };
+type Activity = {
+  event: string;
+  merchant_name: string | null;
+  city: string | null;
+  occurred_at: string;
+  offer_id?: string | null;
+  token?: string | null;
+};
 
 export function MerchantStatsPanel({ merchantName }: { merchantName?: string }) {
   const [stats, setStats] = useState<Stats | null>(null);
   const [activity, setActivity] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
   const [windowHours, setWindowHours] = useState<number>(24);
+  const [expanded, setExpanded] = useState<string | null>(null);
   // Scope toggle: filtering by exact merchant name often hides activity when the
   // homepage generates offers under a geocoded merchant name that doesn't match
   // this dashboard's merchant. Default to "all" so redemptions are always visible.
@@ -183,29 +191,58 @@ export function MerchantStatsPanel({ merchantName }: { merchantName?: string }) 
           <p className="mt-2 text-xs text-muted-foreground">No activity yet.</p>
         ) : (
           <ul className="mt-2 divide-y divide-border">
-            {activity.map((e, i) => (
-              <li key={i} className="flex items-center justify-between gap-3 py-2 text-[12px]">
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    className={`inline-block h-2 w-2 shrink-0 rounded-full ${
-                      e.event === "redeemed"
-                        ? "bg-success"
-                        : e.event === "accepted"
-                        ? "bg-brand"
-                        : e.event === "dismissed"
-                        ? "bg-warning"
-                        : "bg-muted-foreground/60"
-                    }`}
-                  />
-                  <span className="font-medium text-foreground">{e.event}</span>
-                  <span className="truncate text-muted-foreground">· {e.merchant_name ?? "—"}</span>
-                  {e.city && <span className="hidden text-muted-foreground sm:inline">· {e.city}</span>}
-                </span>
-                <span className="shrink-0 text-muted-foreground">
-                  {new Date(e.occurred_at).toLocaleTimeString()}
-                </span>
-              </li>
-            ))}
+            {activity.map((e, i) => {
+              const key = `${e.offer_id ?? "n"}-${e.event}-${e.occurred_at}-${i}`;
+              const isOpen = expanded === key;
+              const isDetail = e.event === "accepted" || e.event === "redeemed";
+              return (
+                <li key={key} className="py-2 text-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => setExpanded(isOpen ? null : key)}
+                    className="flex w-full items-center justify-between gap-3 text-left hover:opacity-80"
+                    aria-expanded={isOpen}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                          e.event === "redeemed"
+                            ? "bg-success"
+                            : e.event === "accepted"
+                            ? "bg-brand"
+                            : e.event === "dismissed"
+                            ? "bg-warning"
+                            : "bg-muted-foreground/60"
+                        }`}
+                      />
+                      <span className="font-medium text-foreground">{e.event}</span>
+                      <span className="truncate text-muted-foreground">· {e.merchant_name ?? "—"}</span>
+                      {e.city && <span className="hidden text-muted-foreground sm:inline">· {e.city}</span>}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2 text-muted-foreground">
+                      <span>{new Date(e.occurred_at).toLocaleTimeString()}</span>
+                      {isDetail && (
+                        <span className="text-[9px]">{isOpen ? "▲" : "▼"}</span>
+                      )}
+                    </span>
+                  </button>
+                  {isOpen && (
+                    <div className="mt-1.5 ml-4 grid grid-cols-[auto,1fr] gap-x-3 gap-y-0.5 rounded-md bg-secondary/40 px-3 py-2 text-[11px] text-muted-foreground">
+                      <span>Timestamp</span>
+                      <span className="font-mono text-foreground">
+                        {new Date(e.occurred_at).toISOString()}
+                      </span>
+                      <span>Recorded merchant</span>
+                      <span className="font-mono text-foreground">{e.merchant_name ?? "—"}</span>
+                      <span>Offer token</span>
+                      <span className="font-mono text-foreground">{e.token ?? "—"}</span>
+                      <span>Offer ID</span>
+                      <span className="truncate font-mono text-foreground">{e.offer_id ?? "—"}</span>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
