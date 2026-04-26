@@ -560,18 +560,56 @@ export function LiveOffersExperience() {
 
       {/* Floating popup stack (bottom-right) */}
       <div
-        className="pointer-events-none fixed bottom-4 right-4 z-40 flex w-[min(92vw,360px)] flex-col gap-3 sm:bottom-6 sm:right-6"
+        className="pointer-events-none fixed inset-x-3 bottom-3 z-40 flex flex-col gap-2 sm:inset-x-auto sm:bottom-6 sm:right-6 sm:w-[360px] sm:gap-3"
         aria-live="polite"
       >
-        {visibleOffers.slice(0, 3).map((o, i) => (
-          <FloatingOffer
-            key={`float-${o.id}`}
-            liveOffer={o}
-            context={context}
-            stackIndex={i}
-            onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
-          />
-        ))}
+        {visibleOffers.length > 0 && (
+          <>
+            {/* Mobile: collapse/expand control to keep screen usable */}
+            {visibleOffers.length > 1 && (
+              <div className="pointer-events-auto flex items-center justify-end gap-2 sm:hidden">
+                <button
+                  type="button"
+                  onClick={() => setFloatingCollapsed((v) => !v)}
+                  className="rounded-full border border-border bg-card/95 px-3 py-1 text-[11px] font-medium text-muted-foreground shadow-card backdrop-blur-md"
+                  aria-expanded={!floatingCollapsed}
+                >
+                  {floatingCollapsed
+                    ? `Show ${Math.min(visibleOffers.length, 3)} live offers ↑`
+                    : "Hide popups ↓"}
+                </button>
+              </div>
+            )}
+            {/* Mobile: 1 card by default, expands to 3. Desktop: always up to 3. */}
+            {(floatingCollapsed
+              ? []
+              : visibleOffers.slice(0, 3)
+            ).map((o, i) => (
+              <div
+                key={`float-${o.id}`}
+                className={i > 0 ? "hidden sm:block" : undefined}
+              >
+                <FloatingOffer
+                  liveOffer={o}
+                  context={context}
+                  stackIndex={i}
+                  onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
+                />
+              </div>
+            ))}
+            {/* Mobile-only: show remaining 2 only when expanded */}
+            {!floatingCollapsed && visibleOffers.slice(1, 3).map((o, i) => (
+              <div key={`float-m-${o.id}`} className="sm:hidden">
+                <FloatingOffer
+                  liveOffer={o}
+                  context={context}
+                  stackIndex={i + 1}
+                  onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
+                />
+              </div>
+            ))}
+          </>
+        )}
       </div>
     </section>
   );
