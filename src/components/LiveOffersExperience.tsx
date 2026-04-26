@@ -4,6 +4,17 @@ import { Link } from "@tanstack/react-router";
 import { fetchLiveContext } from "@/server/live-context";
 import { generateOffer } from "@/server/generate-offer";
 import { DEFAULT_MERCHANT_RULE, type CityContext, type GeneratedOffer, type NearbyMerchant } from "@/lib/context-types";
+import { WorldMapPicker } from "@/components/WorldMapPicker";
+import {
+  addToHistory,
+  addToWallet,
+  getHistory,
+  getPrivacyMode,
+  setPrivacyMode as persistPrivacyMode,
+  subscribeStorage,
+  toStoredOffer,
+  type StoredOffer,
+} from "@/lib/wallet-storage";
 
 type LiveOffer = {
   id: string;
@@ -51,7 +62,29 @@ export function LiveOffersExperience() {
   const [offers, setOffers] = useState<LiveOffer[]>([]);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [autoStarted, setAutoStarted] = useState(false);
+  const [privacyMode, setPrivacyModeState] = useState(false);
+  const [history, setHistory] = useState<StoredOffer[]>([]);
+  const [showMapPicker, setShowMapPicker] = useState(false);
+  const [lastCoords, setLastCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const [lastRunAt, setLastRunAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const cancelRef = useRef(0);
+
+  // Hydrate privacy mode + history from localStorage (client only)
+  useEffect(() => {
+    setPrivacyModeState(getPrivacyMode());
+    setHistory(getHistory());
+    return subscribeStorage(() => {
+      setHistory(getHistory());
+      setPrivacyModeState(getPrivacyMode());
+    });
+  }, []);
+
+  // Tick "now" once a second so the auto-refresh countdown updates
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const visibleOffers = useMemo(
     () => offers.filter((o) => !dismissed.has(o.id)).slice(0, 4),
@@ -64,10 +97,15 @@ export function LiveOffersExperience() {
     setDismissed(new Set());
     setContext(null);
     setStatus({ kind: "fetching-context", city: label });
+    setLastCoords({ lat, lon });
+    setLastRunAt(Date.now());
+
+    // Read privacy mode at run-time so toggling takes effect on next run
+    const isPrivate = typeof window !== "undefined" ? getPrivacyMode() : false;
 
     try {
       const live = await fetchLiveContext({
-        data: { lat, lon, radiusM: 600, privacyMode: false },
+        data: { lat, lon, radiusM: 600, privacyMode: isPrivate },
       });
       if (runId !== cancelRef.current) return;
 
@@ -138,6 +176,15 @@ export function LiveOffersExperience() {
           };
 
           setOffers((prev) => [liveOffer, ...prev]);
+          // Record in history (capped, persisted)
+          addToHistory(
+            toStoredOffer({
+              id: liveOffer.id,
+              offer: result.offer,
+              merchant: m,
+              context: merchantContext,
+            })
+          );
           toast(
             `${emojiFor(merchantContext.condition, result.offer.itemName)} ${result.offer.headline}`,
             {
@@ -204,6 +251,56 @@ export function LiveOffersExperience() {
     setAutoStarted(true);
     requestGeolocation();
   }, [autoStarted, requestGeolocation]);
+
+  // Auto-refresh every 10 minutes when we have a known location and the page is visible
+  const REFRESH_MS = 10 * 60 * 1000;
+  useEffect(() => {
+    if (!lastCoords || !lastRunAt) return;
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      // Skip if a run is already in flight
+      if (
+        status.kind === "locating" ||
+        status.kind === "fetching-context" ||
+        status.kind === "generating"
+      ) {
+        return;
+      }
+      runWithCoords(lastCoords.lat, lastCoords.lon);
+    }, REFRESH_MS);
+    return () => window.clearInterval(id);
+  }, [lastCoords, lastRunAt, status.kind, runWithCoords]);
+
+  const nextRefreshInMs = lastRunAt ? Math.max(0, lastRunAt + REFRESH_MS - now) : null;
+
+  const handleSaveToWallet = useCallback((o: LiveOffer) => {
+    addToWallet(
+      toStoredOffer({
+        id: o.id,
+        offer: o.offer,
+        merchant: o.merchant,
+        context,
+      })
+    );
+    toast.success(`Saved to wallet · ${o.merchant.name}`, {
+      description: "Open Wallet to redeem any time.",
+    });
+  }, [context]);
+
+  const handleClaim = useCallback((o: LiveOffer) => {
+    handleSaveToWallet(o);
+  }, [handleSaveToWallet]);
+
+  const togglePrivacy = useCallback(() => {
+    const next = !privacyMode;
+    setPrivacyModeState(next);
+    persistPrivacyMode(next);
+    toast(next ? "Anonymized mode on" : "Anonymized mode off", {
+      description: next
+        ? "Coordinates are not echoed back. Only weather + nearby café names are used."
+        : "Full live context is used (still no personal data is stored).",
+    });
+  }, [privacyMode]);
 
   const isWorking =
     status.kind === "locating" ||
