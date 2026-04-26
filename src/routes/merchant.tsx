@@ -968,8 +968,10 @@ function Merchant() {
               setEditingPlace(false);
               setCityDraft(ctx.city);
               setLocalityDraft(ctx.locality ?? "");
+              setPlaceErrors({});
             }}
             isLive={locStatus === "ready"}
+            placeErrors={placeErrors}
           />
         </section>
 
