@@ -1,5 +1,6 @@
 import type { CityContext, NearbyMerchant, WeatherCondition } from "@/lib/context-types";
 import type { OfferSignal } from "@/server/offers";
+import type { ConsentState } from "@/lib/wallet-storage";
 
 /**
  * Client-safe mirror of the server-side signal trail.
@@ -11,19 +12,25 @@ import type { OfferSignal } from "@/server/offers";
 export function composeSignalsClient(args: {
   merchant: NearbyMerchant;
   context: CityContext;
+  consent?: Partial<ConsentState>;
 }): OfferSignal[] {
-  const { merchant, context } = args;
+  const { merchant, context, consent } = args;
+  const allowWeather = consent?.weather ?? true;
+  const allowLocation = consent?.location ?? true;
+  const allowMovement = consent?.movement ?? true;
   const signals: OfferSignal[] = [];
 
-  signals.push({
-    kind: "weather",
-    label: weatherLabel(context.condition, context.tempC),
-    detail: `${context.tempC}°C · ${context.condition}`,
-    weight:
-      context.condition === "rain" || context.condition === "snow" ? 0.95 :
-      context.condition === "cold" ? 0.7 :
-      context.condition === "sunny" ? 0.4 : 0.5,
-  });
+  if (allowWeather) {
+    signals.push({
+      kind: "weather",
+      label: weatherLabel(context.condition, context.tempC),
+      detail: `${context.tempC}°C · ${context.condition}`,
+      weight:
+        context.condition === "rain" || context.condition === "snow" ? 0.95 :
+        context.condition === "cold" ? 0.7 :
+        context.condition === "sunny" ? 0.4 : 0.5,
+    });
+  }
 
   const timeWeight =
     context.hour >= 14 && context.hour < 16 ? 0.9 :
@@ -49,18 +56,23 @@ export function composeSignalsClient(args: {
     weight: +(1 - density).toFixed(2),
   });
 
-  signals.push({
-    kind: "distance",
-    label:
-      merchant.distanceM <= 100 ? "Right next to you" :
-      merchant.distanceM <= 250 ? "A short walk away" :
-      "Within easy reach",
-    detail: `${merchant.distanceM}m from your location`,
-    weight:
-      merchant.distanceM <= 100 ? 0.95 :
-      merchant.distanceM <= 250 ? 0.7 :
-      0.45,
-  });
+  // Distance signal needs both location consent (to know where you are vs the
+  // merchant) AND movement consent (to interpret "right next to you" as a real
+  // proximity signal vs. a coincidence).
+  if (allowLocation && allowMovement) {
+    signals.push({
+      kind: "distance",
+      label:
+        merchant.distanceM <= 100 ? "Right next to you" :
+        merchant.distanceM <= 250 ? "A short walk away" :
+        "Within easy reach",
+      detail: `${merchant.distanceM}m from your location`,
+      weight:
+        merchant.distanceM <= 100 ? 0.95 :
+        merchant.distanceM <= 250 ? 0.7 :
+        0.45,
+    });
+  }
 
   return signals;
 }

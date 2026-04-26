@@ -1,4 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import {
+  DEFAULT_CONSENT,
+  getConsent,
+  setConsent,
+  setConsentKey,
+  subscribeStorage,
+  type ConsentKey,
+  type ConsentState,
+} from "@/lib/wallet-storage";
 
 /**
  * PrivacyByDesign — Judge-friendly GDPR panel for the City Wallet brief.
@@ -10,49 +20,38 @@ import { useState } from "react";
  *   - GDPR principles (Art. 5) annotated against the actual data flow
  */
 
-type ConsentKey = "location" | "movement" | "weather" | "telemetry";
-
-type ConsentState = Record<ConsentKey, boolean>;
-
-const STORAGE_KEY = "citywallet.consent.v1";
-
-const DEFAULTS: ConsentState = {
-  location: true,
-  movement: true,
-  weather: true,
-  telemetry: false,
-};
-
-function loadConsent(): ConsentState {
-  if (typeof window === "undefined") return DEFAULTS;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULTS;
-    return { ...DEFAULTS, ...JSON.parse(raw) } as ConsentState;
-  } catch {
-    return DEFAULTS;
-  }
-}
-
-function saveConsent(state: ConsentState) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    /* noop */
-  }
-}
-
 export function PrivacyByDesign() {
-  const [consent, setConsent] = useState<ConsentState>(() => loadConsent());
+  // SSR-safe: start from defaults, hydrate on mount.
+  const [consent, setConsentState] = useState<ConsentState>(DEFAULT_CONSENT);
+
+  useEffect(() => {
+    setConsentState(getConsent());
+    return subscribeStorage(() => {
+      setConsentState(getConsent());
+    });
+  }, []);
 
   function toggle(k: ConsentKey) {
-    setConsent((prev) => {
-      const next = { ...prev, [k]: !prev[k] };
-      saveConsent(next);
-      return next;
-    });
+    const next = { ...consent, [k]: !consent[k] };
+    setConsentState(next);
+    setConsentKey(k, next[k]);
+    toast(
+      next[k] ? `Enabled · ${LABELS[k]}` : `Disabled · ${LABELS[k]}`,
+      {
+        description: next[k]
+          ? CONSENT_HINTS[k].onMessage
+          : CONSENT_HINTS[k].offMessage,
+        duration: 3500,
+      }
+    );
   }
+
+  // Live "currently active" badge — judges can see signals flip on/off in real
+  // time as they toggle.
+  const activeCount = (Object.keys(consent) as ConsentKey[]).filter(
+    (k) => consent[k]
+  ).length;
+  const totalCount = Object.keys(consent).length;
 
   return (
     <section className="border-t border-border/60 bg-gradient-to-b from-background via-secondary/30 to-background">
@@ -73,6 +72,23 @@ export function PrivacyByDesign() {
             <span className="mx-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[12px] text-foreground">intent</span>
             signal — never your location, movement, or identity — leaves your phone.
           </p>
+          <div className="mt-5 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-border bg-card/80 px-3 py-1.5 text-[11px] font-medium text-muted-foreground shadow-card">
+            <span className="inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse-ring" />
+            <span className="text-foreground">{activeCount}/{totalCount} signals active</span>
+            <span className="opacity-50">·</span>
+            {(Object.keys(consent) as ConsentKey[]).map((k) => (
+              <span
+                key={k}
+                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 ${
+                  consent[k]
+                    ? "bg-emerald-500/15 text-emerald-400"
+                    : "bg-muted text-muted-foreground line-through opacity-70"
+                }`}
+              >
+                {LABELS[k]}
+              </span>
+            ))}
+          </div>
         </div>
 
         {/* Two-column flow: on-device vs cloud */}
@@ -131,8 +147,12 @@ export function PrivacyByDesign() {
               type="button"
               onClick={() => {
                 const cleared: ConsentState = { location: false, movement: false, weather: false, telemetry: false };
+                setConsentState(cleared);
                 setConsent(cleared);
-                saveConsent(cleared);
+                toast("All consent withdrawn", {
+                  description: "Live offers are paused until you re-enable a signal.",
+                  duration: 4000,
+                });
               }}
               className="self-start rounded-md border border-border bg-background px-3 py-1.5 text-[11px] font-medium text-muted-foreground transition hover:text-foreground sm:self-auto"
             >
@@ -146,30 +166,35 @@ export function PrivacyByDesign() {
               checked={consent.location}
               onToggle={() => toggle("location")}
               title="Approximate location"
-              hint="Used to find merchants near you. Coarsened to 100 m before any network call."
+              hint="Off → no nearby-merchant lookup, no city resolution. Live offers pause."
             />
             <ConsentRow
               k="movement"
               checked={consent.movement}
               onToggle={() => toggle("movement")}
               title="Movement signals"
-              hint="Stop / browse / commute classification — never leaves your device."
+              hint="Off → on-device intent classifier paused, distance signal dropped from the trail."
             />
             <ConsentRow
               k="weather"
               checked={consent.weather}
               onToggle={() => toggle("weather")}
               title="Local weather context"
-              hint="Public DWD / OpenWeatherMap data fetched by city, not by you."
+              hint="Off → no Open-Meteo call, weather signal removed from the trail."
             />
             <ConsentRow
               k="telemetry"
               checked={consent.telemetry}
               onToggle={() => toggle("telemetry")}
               title="Anonymous performance telemetry"
-              hint="Off by default. Helps us improve offer relevance — aggregate counts only."
+              hint="Aggregate accept/redeem counts only. Off by default, no impact on offers."
             />
           </div>
+          <p className="mt-4 text-[11px] text-muted-foreground">
+            <span className="font-semibold text-emerald-400">↻ Live wiring:</span>{" "}
+            Toggling a switch above immediately re-runs the offer pipeline with that
+            signal disabled. Watch the cards above re-render.
+          </p>
         </div>
 
         {/* GDPR principles strip */}
@@ -199,6 +224,35 @@ export function PrivacyByDesign() {
     </section>
   );
 }
+
+const LABELS: Record<ConsentKey, string> = {
+  location: "Location",
+  movement: "Movement",
+  weather: "Weather",
+  telemetry: "Telemetry",
+};
+
+const CONSENT_HINTS: Record<
+  ConsentKey,
+  { onMessage: string; offMessage: string }
+> = {
+  location: {
+    onMessage: "Live offers will resume on the next refresh.",
+    offMessage: "Nearby-merchant lookup paused. No coordinates leave the device.",
+  },
+  movement: {
+    onMessage: "Distance + intent signals are back in the trail.",
+    offMessage: "On-device movement classifier paused.",
+  },
+  weather: {
+    onMessage: "Open-Meteo will be queried again.",
+    offMessage: "No weather fetch this run. Tone falls back to neutral.",
+  },
+  telemetry: {
+    onMessage: "Aggregate accept/redeem counts will be sent.",
+    offMessage: "No telemetry will be sent.",
+  },
+};
 
 /* ---------- subcomponents ---------- */
 
