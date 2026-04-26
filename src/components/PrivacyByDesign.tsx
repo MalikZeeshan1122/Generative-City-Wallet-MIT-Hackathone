@@ -220,22 +220,22 @@ export function PrivacyByDesign() {
         <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Principle
             title="Data minimisation"
-            ref="Art. 5(1)(c)"
+            cite="Art. 5(1)(c)"
             body="Only the abstract intent label leaves the device. Raw GPS, movement, and history never travel."
           />
           <Principle
             title="Purpose limitation"
-            ref="Art. 5(1)(b)"
+            cite="Art. 5(1)(b)"
             body="Signals are used only to generate the offer in front of you — never resold, never profiled."
           />
           <Principle
             title="Storage limitation"
-            ref="Art. 5(1)(e)"
+            cite="Art. 5(1)(e)"
             body="Offer tokens expire in 15 minutes. Redemption logs are pseudonymous and retained 30 days."
           />
           <Principle
             title="Right to withdraw"
-            ref="Art. 7(3)"
+            cite="Art. 7(3)"
             body="One tap above flips a signal off. Effective immediately, no degraded experience."
           />
         </div>
@@ -424,12 +424,12 @@ function PhaseDot({ phase }: { phase: RequestPhase }) {
   return <span className={`${base} bg-muted-foreground/30`} />;
 }
 
-function Principle({ title, ref, body }: { title: string; ref: string; body: string }) {
+function Principle({ title, cite, body }: { title: string; cite: string; body: string }) {
   return (
     <div className="rounded-xl border border-border bg-card p-4">
       <div className="flex items-center justify-between">
         <p className="font-display text-sm font-semibold">{title}</p>
-        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{ref}</span>
+        <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">{cite}</span>
       </div>
       <p className="mt-2 text-xs text-muted-foreground">{body}</p>
     </div>
