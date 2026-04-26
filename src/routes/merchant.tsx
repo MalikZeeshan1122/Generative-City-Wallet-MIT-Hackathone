@@ -1048,6 +1048,13 @@ function Merchant() {
           </div>
         </div>
 
+        {/* ERROR SUMMARY PANEL — recent validation + server-call failures */}
+        <ErrorSummaryPanel
+          failures={failures}
+          onDismiss={dismissFailure}
+          onClearAll={clearFailures}
+        />
+
         {/* SHARE-LINK VALIDATION BANNER */}
         {shareLinkError && (
           <div className="mt-6 flex items-start gap-4 rounded-2xl border border-warning/40 bg-warning/10 p-4 shadow-card">
