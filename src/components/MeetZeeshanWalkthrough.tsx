@@ -15,7 +15,7 @@ const STEPS: Step[] = [
     id: "scene",
     emoji: "🌧️",
     title: "Tuesday · 14:02 · Stuttgart old town",
-    body: "Mia is 28, works in marketing, walking past the cathedral. It just started drizzling. She has 12 minutes before her next call.",
+    body: "Zeeshan is 28, works in marketing, walking past the cathedral. It just started drizzling. She has 12 minutes before her next call.",
     signals: [
       { label: "🌧 11°C, light rain", tone: "default" },
       { label: "⏰ Tue 14:02", tone: "default" },
@@ -50,8 +50,8 @@ const STEPS: Step[] = [
   {
     id: "redeem",
     emoji: "✅",
-    title: "Mia taps Claim. Café Müller scans. Done.",
-    body: "A signed token + QR code unlock at the counter. The merchant marks it redeemed. Mia's wallet updates in seconds. Cashback settles via Payone.",
+    title: "Zeeshan taps Claim. Café Müller scans. Done.",
+    body: "A signed token + QR code unlock at the counter. The merchant marks it redeemed. Zeeshan's wallet updates in seconds. Cashback settles via Payone.",
     signals: [
       { label: "🔐 Signed token", tone: "default" },
       { label: "📷 QR scan", tone: "default" },
@@ -61,7 +61,7 @@ const STEPS: Step[] = [
   },
 ];
 
-export function MeetMiaWalkthrough({
+export function MeetZeeshanWalkthrough({
   open,
   onClose,
 }: {
@@ -95,14 +95,14 @@ export function MeetMiaWalkthrough({
       className="fixed inset-0 z-[60] flex items-center justify-center bg-background/80 p-3 backdrop-blur-md sm:p-6"
       role="dialog"
       aria-modal="true"
-      aria-label="Meet Mia walkthrough"
+      aria-label="Meet Zeeshan walkthrough"
     >
       <div className="relative flex w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-elevated">
         {/* Top bar */}
         <div className="flex items-center justify-between gap-3 border-b border-border bg-secondary/40 px-4 py-3">
           <div className="flex items-center gap-2">
             <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-brand">
-              Meet Mia
+              Meet Zeeshan
             </span>
             <span className="text-[11px] text-muted-foreground">
               Step {step + 1} of {STEPS.length}
