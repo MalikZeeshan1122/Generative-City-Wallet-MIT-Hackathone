@@ -22,7 +22,79 @@ export const Route = createFileRoute("/demo")({
     ],
   }),
   component: Demo,
+  errorComponent: DemoErrorFallback,
 });
+
+function DemoErrorFallback({ error, reset }: { error: Error; reset: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const isReferenceError = error?.name === "ReferenceError";
+
+  async function copyDetails() {
+    const details = [
+      `# City Wallet /demo — runtime error`,
+      `Time: ${new Date().toISOString()}`,
+      typeof window !== "undefined" ? `URL: ${window.location.href}` : "",
+      typeof navigator !== "undefined" ? `UserAgent: ${navigator.userAgent}` : "",
+      ``,
+      `Error: ${error?.name ?? "Error"}: ${error?.message ?? "(no message)"}`,
+      ``,
+      `Stack:`,
+      error?.stack ?? "(no stack)",
+    ].filter(Boolean).join("\n");
+    try {
+      await navigator.clipboard.writeText(details);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      if (typeof window !== "undefined") window.prompt("Copy these error details:", details);
+    }
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <SiteHeader />
+      <main className="mx-auto max-w-3xl px-6 py-16">
+        <div className="rounded-2xl border border-destructive/40 bg-destructive/5 p-6 shadow-card">
+          <p className="font-display text-xs font-semibold uppercase tracking-widest text-destructive">
+            Demo crashed
+          </p>
+          <h1 className="mt-2 font-display text-2xl font-semibold text-foreground">
+            Something went wrong while rendering the live demo.
+          </h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {isReferenceError
+              ? "A code reference is missing — usually a helper that wasn't defined before it was used. The error details below help us pinpoint and fix it."
+              : "We caught the error before the whole app went down. You can retry, or copy the technical details and share them with us."}
+          </p>
+          <pre className="mt-4 max-h-48 overflow-auto rounded-lg border border-border bg-background p-3 text-[11px] leading-snug text-foreground">
+{`${error?.name ?? "Error"}: ${error?.message ?? "(no message)"}`}
+          </pre>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              onClick={() => reset()}
+              className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95"
+            >
+              Retry
+            </button>
+            <button
+              onClick={copyDetails}
+              className="rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+            >
+              {copied ? "Copied ✓" : "Copy error details"}
+            </button>
+            <a
+              href="/"
+              className="rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary"
+            >
+              Back home
+            </a>
+          </div>
+        </div>
+      </main>
+      <SiteFooter />
+    </div>
+  );
+}
 
 type Stage = "idle" | "notification" | "card" | "checkout" | "scanned" | "done";
 
