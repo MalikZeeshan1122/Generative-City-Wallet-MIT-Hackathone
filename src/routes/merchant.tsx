@@ -973,8 +973,16 @@ function Merchant() {
                             <div className={`flex items-center justify-between gap-4 py-3 ${selectedMerchantId === m.id ? "bg-brand-soft/30 -mx-2 px-2 rounded" : ""}`}>
                               <button onClick={() => pickMerchant(m)} className="min-w-0 flex-1 text-left">
                                 <p className="truncate font-medium">{m.name}</p>
-                                <p className="text-xs text-muted-foreground capitalize">
-                                  {m.category} · density {Math.round(m.transactionDensity * 100)}% · {m.distanceM}m
+                                <p className="text-xs text-muted-foreground">
+                                  <span className="capitalize">{m.category}</span> · density {Math.round(m.transactionDensity * 100)}%
+                                </p>
+                                <p className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
+                                  <span className="rounded-full border border-border bg-background px-1.5 py-0.5 font-medium text-foreground">
+                                    📍 {formatDistance(m.distanceM)}
+                                  </span>
+                                  <span className="rounded-full border border-border bg-background px-1.5 py-0.5">
+                                    🚶 {formatWalkTime(m.distanceM)}
+                                  </span>
                                 </p>
                               </button>
                               {selectedMerchantId === m.id ? (
@@ -999,6 +1007,9 @@ function Merchant() {
                 )}
               </div>
             </div>
+
+            {/* ACTIONS ANALYTICS PANEL */}
+            <ActionsAnalyticsPanel analytics={analytics} onClear={clearAnalytics} />
 
             <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
               <div className="flex items-baseline justify-between">
