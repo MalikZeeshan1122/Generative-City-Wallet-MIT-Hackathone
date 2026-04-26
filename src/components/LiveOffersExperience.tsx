@@ -1264,6 +1264,7 @@ function DebugDrawer({ entries, onClear }: { entries: DebugEntry[]; onClear: () 
                   {e.kind === "refresh" && "🔄 "}
                   {e.kind === "retry" && "🔁 "}
                   {e.kind === "consent" && "🔐 "}
+                  {e.kind === "redeem" && "🎟 "}
                   {e.summary}
                 </span>
                 <span className="font-mono text-[10px] text-muted-foreground">
@@ -1304,6 +1305,37 @@ function DebugDrawer({ entries, onClear }: { entries: DebugEntry[]; onClear: () 
                   {e.inputs?.merchant && (
                     <span className="rounded-full bg-secondary px-1.5 py-0.5">
                       🏪 {e.inputs.merchant}
+                    </span>
+                  )}
+                  {e.inputs?.token && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5 font-mono">
+                      🎟 {e.inputs.token}
+                    </span>
+                  )}
+                  {e.inputs?.status && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      status: {e.inputs.status}
+                    </span>
+                  )}
+                  {e.inputs?.outcome && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 ${
+                        e.inputs.outcome === "ok"
+                          ? "bg-success/15 text-success"
+                          : /skipped|cancelled/.test(e.inputs.outcome)
+                          ? "bg-muted text-muted-foreground"
+                          : /failed|error|exception|not-found/.test(e.inputs.outcome)
+                          ? "bg-warning/15 text-warning"
+                          : "bg-brand-soft text-brand"
+                      }`}
+                    >
+                      {e.inputs.outcome}
+                      {e.inputs.skippedReason ? ` · ${e.inputs.skippedReason}` : ""}
+                    </span>
+                  )}
+                  {e.inputs?.error && (
+                    <span className="w-full break-words rounded-md bg-warning/10 px-1.5 py-0.5 text-warning">
+                      {e.inputs.error}
                     </span>
                   )}
                   {e.source && (
