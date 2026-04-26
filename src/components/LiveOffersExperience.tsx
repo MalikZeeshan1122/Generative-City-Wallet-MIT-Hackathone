@@ -432,7 +432,6 @@ export function LiveOffersExperience() {
         pushDebug({
           kind: "context",
           summary: "Module resolution failed for fetchLiveContext",
-          inputs: { error: msg },
         });
       }
       setStatus({
