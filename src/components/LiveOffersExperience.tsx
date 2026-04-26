@@ -68,6 +68,18 @@ function formatCountdown(ms: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+function signalIcon(kind: OfferSignal["kind"]): string {
+  switch (kind) {
+    case "weather": return "🌤";
+    case "time": return "⏰";
+    case "density": return "📉";
+    case "distance": return "📍";
+    case "event": return "🎉";
+    case "intent": return "🧭";
+    default: return "✨";
+  }
+}
+
 export function LiveOffersExperience() {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [context, setContext] = useState<CityContext | null>(null);
