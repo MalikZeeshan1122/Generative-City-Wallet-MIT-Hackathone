@@ -732,6 +732,45 @@ export function LiveOffersExperience() {
           />
         </div>
 
+        {/* Resolved city preview — shows the toLatin-cleaned English city
+            name so the user can confirm we picked the right place (e.g.
+            "Bahawalpur" instead of "ضلع بہاولپور") and re-run the offer
+            pipeline against it. Hidden until we actually have a city. */}
+        {context?.city && context.city !== "your city" && context.city !== "your area" && (
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-brand/30 bg-brand-soft/60 px-4 py-3 text-sm text-foreground shadow-card sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-brand">
+                Resolved city (English)
+              </p>
+              <p className="mt-0.5 truncate font-display text-lg font-semibold text-foreground">
+                📍 {context.city}
+                {context.locality && (
+                  <span className="ml-2 text-sm font-normal text-muted-foreground">
+                    · {context.locality}
+                  </span>
+                )}
+              </p>
+              {geocoding?.picked?.city && geocoding.picked.city !== context.city && (
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Original: <span className="font-mono">{geocoding.picked.city}</span> → sanitized to{" "}
+                  <span className="font-mono">{context.city}</span>
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!lastCoords) return;
+                runWithCoords(lastCoords.lat, lastCoords.lon, context.city);
+              }}
+              disabled={!lastCoords || isWorking}
+              className="shrink-0 rounded-md bg-gradient-brand px-3 py-2 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95 active:scale-[0.98] disabled:opacity-60"
+            >
+              ✓ Use this city
+            </button>
+          </div>
+        )}
+
         {/* Auto-refresh + privacy explainer strip */}
         {(lastRunAt || privacyMode) && (
           <div className="mt-4 flex flex-col gap-2 rounded-xl border border-border bg-card/80 px-3 py-2 text-[11px] text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
