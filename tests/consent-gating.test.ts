@@ -207,17 +207,24 @@ async function runCase(
   const exec = (fetchLiveContext as unknown as {
     __executeServer: (args: { data: unknown; method: string }) => Promise<any>;
   }).__executeServer;
-  const wrapped = await runWithStartContext({ request: new Request("http://test") }, () =>
-    exec({
-      method: "POST",
-      data: {
-        lat: 48.7758,
-        lon: 9.1829,
-        radiusM: 400,
-        consent: { telemetry: false, ...consent },
-      },
-    })
+  const wrapped = await runWithStartContext(
+    {
+      request: new Request("http://test"),
+      contextAfterGlobalMiddlewares: {},
+      executedRequestMiddlewares: new Set(),
+    } as any,
+    () =>
+      exec({
+        method: "POST",
+        data: {
+          lat: 48.7758,
+          lon: 9.1829,
+          radiusM: 400,
+          consent: { telemetry: false, ...consent },
+        },
+      })
   );
+  if (wrapped?.error) throw wrapped.error;
   const res = wrapped?.result ?? wrapped;
   assertEq(urlsTouched("api.open-meteo.com"), expect.weatherCalled, `${name} → Open-Meteo called == ${expect.weatherCalled}`);
   assertEq(urlsTouched("nominatim.openstreetmap.org"), expect.geoCalled, `${name} → Nominatim called == ${expect.geoCalled}`);
