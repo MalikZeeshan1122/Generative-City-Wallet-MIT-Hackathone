@@ -1675,6 +1675,28 @@ function Detected({ label, value }: { label: string; value: string }) {
   );
 }
 
+function PdfToggle({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-1.5">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-3.5 w-3.5 accent-[oklch(0.55_0.22_262)]"
+      />
+      <span>{label}</span>
+    </label>
+  );
+}
+
 const RECENT = [
   { id: 1, headline: "Cold outside? Your cappuccino is waiting.", context: "11°C · Tue 11:47 · density 18%", discount: "−15% · cappuccino", shown: 142, accept: 0.41 },
   { id: 2, headline: "Fresh cinnamon rolls in 4 minutes.", context: "Sunny · Sat 09:12 · density 62%", discount: "−10% · pastry", shown: 88, accept: 0.27 },
