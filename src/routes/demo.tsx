@@ -717,8 +717,41 @@ function Demo() {
                     </button>
                   </div>
                 )}
-                {loading && retryAttempt > 1 && !genError && (
-                  <p className="mb-2 text-[11px] text-muted-foreground">Retrying… attempt {retryAttempt} of 4</p>
+                {loading && (
+                  <div className="mb-3 rounded-lg border border-border bg-secondary/40 p-3" role="status" aria-live="polite">
+                    <div className="flex items-center justify-between">
+                      <p className="text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
+                        Generating offer
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Attempt {Math.max(1, retryAttempt)}{retryMax > 1 ? ` of ${retryMax}` : ""}
+                      </p>
+                    </div>
+                    <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-background">
+                      <div
+                        className={`h-full ${backoffMs > 0 ? "bg-brand/60" : "bg-brand animate-pulse"}`}
+                        style={{
+                          width:
+                            backoffMs > 0
+                              ? `${Math.max(0, 100 - (backoffRemaining / backoffMs) * 100)}%`
+                              : "100%",
+                          transition: "width 120ms linear",
+                        }}
+                      />
+                    </div>
+                    <p className="mt-1.5 text-[11px] text-muted-foreground">
+                      {backoffMs > 0
+                        ? `Backing off ~${(backoffRemaining / 1000).toFixed(1)}s before retry…`
+                        : retryAttempt > 1
+                        ? "Retrying request to the offer engine…"
+                        : "Calling the offer engine (12s timeout)…"}
+                    </p>
+                  </div>
+                )}
+                {contextCacheHit && !loading && (
+                  <p className="mb-2 text-[10px] uppercase tracking-widest text-success">
+                    Live context · cached (fast)
+                  </p>
                 )}
                 {offer ? (
                   <div className="space-y-3">
