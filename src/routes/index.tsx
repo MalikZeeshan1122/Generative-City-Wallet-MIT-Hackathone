@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
 import { LiveOffersExperience } from "@/components/LiveOffersExperience";
-import { MeetZeeshanWalkthrough } from "@/components/MeetZeeshanWalkthrough";
+import { MeetZeeshanWalkthrough } from "../components/MeetZeeshanWalkthrough.tsx";
 import { PrivacyByDesign } from "@/components/PrivacyByDesign";
 
 export const Route = createFileRoute("/")({
