@@ -230,7 +230,20 @@ async function fetchNearbyMerchants(
 }
 
 export const fetchLiveContext = createServerFn({ method: "POST" })
-  .inputValidator((d: { lat: number; lon: number; radiusM?: number; privacyMode?: boolean }) => d)
+  .inputValidator(
+    (d: {
+      lat: number;
+      lon: number;
+      radiusM?: number;
+      privacyMode?: boolean;
+      consent?: {
+        location?: boolean;
+        movement?: boolean;
+        weather?: boolean;
+        telemetry?: boolean;
+      };
+    }) => d
+  )
   .handler(async ({ data }): Promise<{
     context: CityContext;
     resolvedCity: string;
@@ -238,8 +251,14 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
     merchants: NearbyMerchant[];
     merchantsError?: string;
     densitySignals: Record<string, { txnsPerHour: number; baseline: number }>;
+    consentApplied: { location: boolean; movement: boolean; weather: boolean };
   }> => {
-    const { lat, lon, radiusM = 400, privacyMode = false } = data;
+    const { lat, lon, radiusM = 400, privacyMode = false, consent } = data;
+    // Default to "all on" so existing callers don't break. Each flag, if false,
+    // disables the corresponding context input on the server.
+    const allowLocation = consent?.location ?? true;
+    const allowWeather = consent?.weather ?? true;
+    const allowMovement = consent?.movement ?? true;
 
     // 1) Live weather (no API key needed)
     const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`;
@@ -250,40 +269,48 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
     let code = 1;
     let nowIso: string | undefined;
     let tz: string | undefined;
-    try {
-      const r = await fetch(weatherUrl);
-      if (r.ok) {
-        const j = await r.json();
-        tempC = Math.round(j.current?.temperature_2m ?? tempC);
-        code = j.current?.weather_code ?? code;
-        nowIso = j.current?.time;
-        tz = j.timezone;
+    if (allowWeather) {
+      try {
+        const r = await fetch(weatherUrl);
+        if (r.ok) {
+          const j = await r.json();
+          tempC = Math.round(j.current?.temperature_2m ?? tempC);
+          code = j.current?.weather_code ?? code;
+          nowIso = j.current?.time;
+          tz = j.timezone;
+        }
+      } catch (e) {
+        console.error("weather fetch failed", e);
       }
-    } catch (e) {
-      console.error("weather fetch failed", e);
     }
 
     let city = "your city";
     let locality: string | undefined;
-    try {
-      const r = await fetch(geoUrl, { headers: { "User-Agent": "CityWallet-Demo/1.0" } });
-      if (r.ok) {
-        const j = await r.json();
-        const a = j.address ?? {};
-        city = a.city || a.town || a.village || a.municipality || a.county || city;
-        locality = a.suburb || a.neighbourhood || a.quarter || a.city_district;
+    if (allowLocation) {
+      try {
+        const r = await fetch(geoUrl, { headers: { "User-Agent": "CityWallet-Demo/1.0" } });
+        if (r.ok) {
+          const j = await r.json();
+          const a = j.address ?? {};
+          city = a.city || a.town || a.village || a.municipality || a.county || city;
+          locality = a.suburb || a.neighbourhood || a.quarter || a.city_district;
+        }
+      } catch (e) {
+        console.error("geocode failed", e);
       }
-    } catch (e) {
-      console.error("geocode failed", e);
+    } else {
+      city = "your area";
     }
 
     const localNow = nowIso ? new Date(nowIso) : new Date();
     const hour = localNow.getHours();
     const weekday = weekdayShort(localNow);
-    const condition = mapWeatherCode(code, tempC);
+    const condition: WeatherCondition = allowWeather ? mapWeatherCode(code, tempC) : "warm";
 
-    // Real nearby merchants from OpenStreetMap (Overpass)
-    const merchantsRes = await fetchNearbyMerchants(lat, lon, radiusM);
+    // Real nearby merchants from OpenStreetMap (Overpass) — only when location consent is granted
+    const merchantsRes = allowLocation
+      ? await fetchNearbyMerchants(lat, lon, radiusM)
+      : { merchants: [] as NearbyMerchant[], densitySignals: {} as Record<string, { txnsPerHour: number; baseline: number }>, error: "Location consent withdrawn — using a generic in-area merchant pool." };
     const merchants = merchantsRes.merchants;
 
     const lunch = hour >= 11 && hour <= 14;
@@ -319,7 +346,9 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
       condition,
       hour,
       weekday,
-      userIntent: "browsing",
+      // Movement consent: if withdrawn, the user-intent classifier (the on-device
+      // signal that infers "browsing" vs "commuting") is paused.
+      userIntent: allowMovement ? "browsing" : "unknown",
       nearbyMerchant,
       localEvent: undefined,
     };
@@ -336,5 +365,6 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
       merchants,
       merchantsError: merchantsRes.error,
       densitySignals: merchantsRes.densitySignals,
+      consentApplied: { location: allowLocation, weather: allowWeather, movement: allowMovement },
     };
   });
