@@ -508,6 +508,7 @@ function Merchant() {
         if (err.code === err.PERMISSION_DENIED) {
           setLocStatus("denied");
           log("warn", "User denied location permission.");
+          fireAndForgetLog("warn", "geolocation", "Permission denied", { code: err.code });
         } else {
           const friendly =
             err.code === err.TIMEOUT
@@ -518,6 +519,9 @@ function Merchant() {
           setLocError(friendly);
           setLocStatus("error");
           log("error", `Geolocation error (code ${err.code}): ${err.message}`);
+          fireAndForgetLog("error", "geolocation", `Geolocation error code ${err.code}`, {
+            code: err.code, message: err.message,
+          });
         }
       },
       { enableHighAccuracy: false, timeout: 30000, maximumAge: 5 * 60_000 }
