@@ -21,6 +21,13 @@ import {
   setRequestStatus,
   DEFAULT_REQUEST_STATUS,
 } from "@/lib/wallet-storage";
+import {
+  pushDebug,
+  getDebugLog,
+  clearDebugLog,
+  summarizeContextInputs,
+  type DebugEntry,
+} from "@/lib/debug-log";
 
 type LiveOffer = {
   id: string;
@@ -32,6 +39,14 @@ type LiveOffer = {
   signals?: OfferSignal[];
   txnsPerHour?: number;
 };
+
+// Per-merchant generation runtime state — tracks the in-flight 10s window,
+// last error/timeout so we can render an accurate countdown + retry button.
+type GenState =
+  | { kind: "idle" }
+  | { kind: "running"; startedAt: number; merchantId: string; merchantName: string }
+  | { kind: "done"; merchantId: string; source: string; durationMs: number }
+  | { kind: "failed"; merchantId: string; merchantName: string; reason: string; canRetry: boolean };
 
 type Status =
   | { kind: "idle" }
@@ -96,6 +111,16 @@ export function LiveOffersExperience() {
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [lastCoords, setLastCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [lastRunAt, setLastRunAt] = useState<number | null>(null);
+  const [contextExpiresAt, setContextExpiresAt] = useState<number | null>(null);
+  const [contextCacheHit, setContextCacheHit] = useState<boolean | null>(null);
+  const [genStates, setGenStates] = useState<Record<string, GenState>>({});
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [debugLog, setDebugLog] = useState<DebugEntry[]>([]);
+  // Track failed/timed-out attempts per merchant so the retry button only
+  // re-runs generation for cards that actually need it.
+  const [failedMerchants, setFailedMerchants] = useState<NearbyMerchant[]>([]);
+  const [lastContextSnapshot, setLastContextSnapshot] = useState<CityContext | null>(null);
+  const [lastRule, setLastRule] = useState<typeof DEFAULT_MERCHANT_RULE | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [floatingCollapsed, setFloatingCollapsed] = useState(false);
   const cancelRef = useRef(0);
@@ -104,9 +129,11 @@ export function LiveOffersExperience() {
   useEffect(() => {
     setPrivacyModeState(getPrivacyMode());
     setHistory(getHistory());
+    setDebugLog(getDebugLog());
     return subscribeStorage(() => {
       setHistory(getHistory());
       setPrivacyModeState(getPrivacyMode());
+      setDebugLog(getDebugLog());
     });
   }, []);
 
@@ -121,11 +148,136 @@ export function LiveOffersExperience() {
     [offers, dismissed]
   );
 
+  // Helper that generates a single offer for a merchant. Tracks the per-merchant
+  // genStates entry so the UI can show a 10s countdown + retry button. Reused
+  // by both the bulk run and the retry button.
+  const generateForMerchant = useCallback(
+    async (
+      m: NearbyMerchant,
+      ctx: CityContext,
+      densitySignals: Record<string, { txnsPerHour: number; baseline: number }>,
+      consent: ReturnType<typeof getConsent> | undefined,
+      runId: number
+    ): Promise<LiveOffer | null> => {
+      const startedAt = Date.now();
+      setGenStates((s) => ({
+        ...s,
+        [m.id]: { kind: "running", startedAt, merchantId: m.id, merchantName: m.name },
+      }));
+      const merchantContext: CityContext = {
+        ...ctx,
+        nearbyMerchant: {
+          name: m.name,
+          category: m.category,
+          distanceM: m.distanceM,
+          transactionDensity: m.transactionDensity,
+          inventoryNote: ctx.nearbyMerchant.inventoryNote,
+        },
+      };
+      const rule = {
+        ...DEFAULT_MERCHANT_RULE,
+        goal: m.transactionDensity < 0.35 ? "Fill quiet moment" : "Boost average ticket",
+        itemHint:
+          m.category === "café" ? "warm drinks"
+          : m.category === "bakery" ? "fresh pastries"
+          : m.category === "ice cream" ? "ice cream"
+          : m.category === "bar" || m.category === "pub" ? "house special"
+          : "signature item",
+      };
+      try {
+        const result = await generateOffer({ data: { context: merchantContext, rule } });
+        if (runId !== cancelRef.current) return null;
+        const durationMs = Date.now() - startedAt;
+        setGenStates((s) => ({
+          ...s,
+          [m.id]: { kind: "done", merchantId: m.id, source: result.source, durationMs },
+        }));
+        // Drop this merchant from the failed list if it had been there.
+        setFailedMerchants((list) => list.filter((x) => x.id !== m.id));
+
+        const signals = composeSignalsClient({ merchant: m, context: merchantContext, consent });
+        const txnsPerHour = densitySignals?.[m.id]?.txnsPerHour;
+
+        let token: string | undefined;
+        try {
+          const recorded = await recordOffer({
+            data: {
+              merchant: m,
+              context: {
+                city: merchantContext.city,
+                locality: merchantContext.locality,
+                tempC: merchantContext.tempC,
+                condition: merchantContext.condition,
+                nearbyMerchant: { transactionDensity: m.transactionDensity },
+              },
+              signals,
+              offer: result.offer,
+              source: result.source,
+            },
+          });
+          if (recorded.token) token = recorded.token;
+        } catch (recErr) {
+          console.warn("recordOffer failed (non-fatal)", recErr);
+        }
+
+        const liveOffer: LiveOffer = {
+          id: `${m.id}-${Date.now()}`,
+          merchant: m,
+          offer: result.offer,
+          source: result.source,
+          generatedAt: Date.now(),
+          token,
+          signals,
+          txnsPerHour,
+        };
+
+        addToHistory(
+          toStoredOffer({
+            id: liveOffer.id,
+            offer: result.offer,
+            merchant: m,
+            context: merchantContext,
+          })
+        );
+
+        pushDebug({
+          kind: "generate",
+          summary: `${m.name} → ${result.source} (${durationMs}ms)`,
+          inputs: summarizeContextInputs(merchantContext),
+          source: result.source,
+          durationMs,
+        });
+
+        return liveOffer;
+      } catch (e) {
+        const reason = e instanceof Error ? e.message : "Generation failed";
+        setGenStates((s) => ({
+          ...s,
+          [m.id]: { kind: "failed", merchantId: m.id, merchantName: m.name, reason, canRetry: true },
+        }));
+        setFailedMerchants((list) =>
+          list.some((x) => x.id === m.id) ? list : [...list, m]
+        );
+        pushDebug({
+          kind: "generate",
+          summary: `${m.name} → ERROR: ${reason}`,
+          inputs: summarizeContextInputs(merchantContext),
+          source: "client-error",
+          durationMs: Date.now() - startedAt,
+        });
+        return null;
+      }
+    },
+    []
+  );
+
   const runWithCoords = useCallback(async (lat: number, lon: number, label?: string) => {
     const runId = ++cancelRef.current;
     setOffers([]);
     setDismissed(new Set());
     setContext(null);
+    setGenStates({});
+    setFailedMerchants([]);
     setStatus({ kind: "fetching-context", city: label });
     setLastCoords({ lat, lon });
     setLastRunAt(Date.now());
@@ -173,6 +325,30 @@ export function LiveOffersExperience() {
       });
 
       setContext(live.context);
+      setLastContextSnapshot(live.context);
+      setContextExpiresAt(live.expiresAt ?? null);
+      setContextCacheHit(live.cached ?? null);
+
+      // Record this regeneration attempt in the debug log: exact context
+      // inputs used, cache hit/miss, consent + per-request skips.
+      pushDebug({
+        kind: "context",
+        summary: live.cached
+          ? `Live context (cache hit, ${Math.round((live.cacheAgeMs ?? 0) / 1000)}s old)`
+          : `Live context (fresh fetch)`,
+        inputs: summarizeContextInputs(live.context),
+        cache: live.cached ? "hit" : "miss",
+        consent: consent
+          ? {
+              location: consent.location,
+              movement: consent.movement,
+              weather: consent.weather,
+              telemetry: consent.telemetry,
+            }
+          : undefined,
+        requestStatus: live.requestStatus,
+      });
+
       const cityName = live.context.city || label || "your city";
 
       const candidates = (live.merchants ?? []).slice(0, 3);
@@ -201,97 +377,23 @@ export function LiveOffersExperience() {
       let done = 0;
       for (const m of merchantsToUse) {
         if (runId !== cancelRef.current) return;
-        const merchantContext: CityContext = {
-          ...live.context,
-          nearbyMerchant: {
-            name: m.name,
-            category: m.category,
-            distanceM: m.distanceM,
-            transactionDensity: m.transactionDensity,
-            inventoryNote: live.context.nearbyMerchant.inventoryNote,
-          },
-        };
-
-        try {
-          const result = await generateOffer({
-            data: {
-              context: merchantContext,
-              rule: {
-                ...DEFAULT_MERCHANT_RULE,
-                goal: m.transactionDensity < 0.35 ? "Fill quiet moment" : "Boost average ticket",
-                itemHint:
-                  m.category === "café" ? "warm drinks"
-                  : m.category === "bakery" ? "fresh pastries"
-                  : m.category === "ice cream" ? "ice cream"
-                  : m.category === "bar" || m.category === "pub" ? "house special"
-                  : "signature item",
-              },
-            },
-          });
-          if (runId !== cancelRef.current) return;
-
-          // Compose the signal trail that justifies "why this offer right now"
-          const signals = composeSignalsClient({
-            merchant: m,
-            context: merchantContext,
-            consent,
-          });
-          const txnsPerHour = live.densitySignals?.[m.id]?.txnsPerHour;
-
-          // Persist to backend so this offer can be redeemed and tracked
-          let token: string | undefined;
-          try {
-            const recorded = await recordOffer({
-              data: {
-                merchant: m,
-                context: {
-                  city: merchantContext.city,
-                  locality: merchantContext.locality,
-                  tempC: merchantContext.tempC,
-                  condition: merchantContext.condition,
-                  nearbyMerchant: { transactionDensity: m.transactionDensity },
-                },
-                signals,
-                offer: result.offer,
-                source: result.source,
-              },
-            });
-            if (recorded.token) token = recorded.token;
-          } catch (recErr) {
-            console.warn("recordOffer failed (non-fatal)", recErr);
-          }
-
-          const liveOffer: LiveOffer = {
-            id: `${m.id}-${Date.now()}`,
-            merchant: m,
-            offer: result.offer,
-            source: result.source,
-            generatedAt: Date.now(),
-            token,
-            signals,
-            txnsPerHour,
-          };
-
+        const liveOffer = await generateForMerchant(
+          m,
+          live.context,
+          live.densitySignals ?? {},
+          consent,
+          runId
+        );
+        if (runId !== cancelRef.current) return;
+        if (liveOffer) {
           setOffers((prev) => [liveOffer, ...prev]);
-          // Record in history (capped, persisted)
-          addToHistory(
-            toStoredOffer({
-              id: liveOffer.id,
-              offer: result.offer,
-              merchant: m,
-              context: merchantContext,
-            })
-          );
           toast(
-            `${emojiFor(merchantContext.condition, result.offer.itemName)} ${result.offer.headline}`,
+            `${emojiFor(live.context.condition, liveOffer.offer.itemName)} ${liveOffer.offer.headline}`,
             {
-              description: `${m.name} · ${m.distanceM}m · −${result.offer.discountPct}%`,
+              description: `${m.name} · ${m.distanceM}m · −${liveOffer.offer.discountPct}%`,
               duration: 6000,
             }
           );
-        } catch (e) {
-          // skip this merchant; continue
-          console.error("generateOffer failed", e);
         }
 
         done += 1;
@@ -317,7 +419,31 @@ export function LiveOffersExperience() {
         reason: e instanceof Error ? e.message : "Could not load live context.",
       });
     }
-  }, []);
+  }, [generateForMerchant]);
+
+  // Retry only the merchants whose previous attempt failed or timed out.
+  // The button is disabled when there is nothing to retry.
+  const retryFailedGenerations = useCallback(async () => {
+    if (failedMerchants.length === 0 || !lastContextSnapshot) return;
+    const runId = cancelRef.current; // do NOT bump — keep current run alive
+    const consent = typeof window !== "undefined" ? getConsent() : undefined;
+    pushDebug({
+      kind: "retry",
+      summary: `Retrying ${failedMerchants.length} failed offer(s)`,
+    });
+    for (const m of failedMerchants.slice()) {
+      const liveOffer = await generateForMerchant(
+        m,
+        lastContextSnapshot,
+        {},
+        consent,
+        runId
+      );
+      if (liveOffer) {
+        setOffers((prev) => [liveOffer, ...prev.filter((o) => o.merchant.id !== m.id)]);
+      }
+    }
+  }, [failedMerchants, lastContextSnapshot, generateForMerchant]);
 
   const requestGeolocation = useCallback(() => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
@@ -394,13 +520,15 @@ export function LiveOffersExperience() {
     });
   }, [lastCoords, runWithCoords]);
 
-  // Auto-refresh every 10 minutes when we have a known location and the page is visible
-  const REFRESH_MS = 10 * 60 * 1000;
+  // TTL-based auto-refresh: schedule a refresh ~30 s before the live context
+  // TTL expires. This keeps weather + merchant density fresh without hammering
+  // upstream APIs and without making the user clear the cache.
+  const REFRESH_LEAD_MS = 30 * 1000;
   useEffect(() => {
-    if (!lastCoords || !lastRunAt) return;
-    const id = window.setInterval(() => {
+    if (!lastCoords || !contextExpiresAt) return;
+    const delay = Math.max(1000, contextExpiresAt - REFRESH_LEAD_MS - Date.now());
+    const timeoutId = window.setTimeout(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      // Skip if a run is already in flight
       if (
         status.kind === "locating" ||
         status.kind === "fetching-context" ||
@@ -408,12 +536,19 @@ export function LiveOffersExperience() {
       ) {
         return;
       }
+      pushDebug({
+        kind: "refresh",
+        summary: "TTL-driven refresh (30s before expiry)",
+      });
       runWithCoords(lastCoords.lat, lastCoords.lon);
-    }, REFRESH_MS);
-    return () => window.clearInterval(id);
-  }, [lastCoords, lastRunAt, status.kind, runWithCoords]);
+    }, delay);
+    return () => window.clearTimeout(timeoutId);
+  }, [lastCoords, contextExpiresAt, status.kind, runWithCoords]);
 
-  const nextRefreshInMs = lastRunAt ? Math.max(0, lastRunAt + REFRESH_MS - now) : null;
+  // Time until the next scheduled TTL refresh (for the visible countdown).
+  const nextRefreshInMs = contextExpiresAt
+    ? Math.max(0, contextExpiresAt - REFRESH_LEAD_MS - now)
+    : null;
 
   const handleSaveToWallet = useCallback((o: LiveOffer) => {
     addToWallet(
@@ -637,6 +772,58 @@ export function LiveOffersExperience() {
               <span className="font-medium">{status.reason}</span>
             </div>
           )}
+
+          {/* Per-merchant generation progress (10s countdown) */}
+          {Object.values(genStates).some((g) => g.kind === "running") && (
+            <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {Object.values(genStates)
+                .filter((g): g is Extract<GenState, { kind: "running" }> => g.kind === "running")
+                .map((g) => {
+                  const elapsed = now - g.startedAt;
+                  const pct = Math.min(100, Math.round((elapsed / 10_000) * 100));
+                  const secLeft = Math.max(0, Math.ceil((10_000 - elapsed) / 1000));
+                  return (
+                    <div
+                      key={g.merchantId}
+                      className="rounded-xl border border-border bg-card p-3 shadow-card"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="truncate font-medium text-foreground">
+                          ✨ Generating · {g.merchantName}
+                        </span>
+                        <span className="font-mono text-muted-foreground">{secLeft}s</span>
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className="h-full bg-gradient-brand transition-[width] duration-500 ease-out"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+
+          {/* Retry banner — only visible when there are failed/timed-out attempts. */}
+          {failedMerchants.length > 0 && (
+            <div className="mb-4 flex flex-col gap-2 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground shadow-card sm:flex-row sm:items-center sm:justify-between">
+              <span>
+                ⚠️ {failedMerchants.length} offer{failedMerchants.length === 1 ? "" : "s"} failed or
+                timed out. The card{failedMerchants.length === 1 ? "" : "s"} above show the fallback.
+              </span>
+              <button
+                onClick={retryFailedGenerations}
+                disabled={Object.values(genStates).some((g) => g.kind === "running")}
+                className="self-start rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95 active:scale-[0.98] disabled:opacity-60 sm:self-auto"
+              >
+                🔁 Retry generation
+              </button>
+            </div>
+          )}
+
           {visibleOffers.length === 0 && status.kind === "generating" && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: status.total }).map((_, i) => (
@@ -677,6 +864,33 @@ export function LiveOffersExperience() {
             </p>
           </div>
         </details>
+
+        {/* Debug drawer — exact context inputs + cache + skips per attempt. */}
+        <div className="mt-4">
+          <button
+            type="button"
+            onClick={() => setDebugOpen((v) => !v)}
+            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+            aria-expanded={debugOpen}
+          >
+            🪲 {debugOpen ? "Hide debug" : "Show debug"}
+            <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
+              {debugLog.length}
+            </span>
+            {contextCacheHit !== null && (
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  contextCacheHit ? "bg-success/15 text-success" : "bg-brand-soft text-brand"
+                }`}
+              >
+                {contextCacheHit ? "cache hit" : "cache miss"}
+              </span>
+            )}
+          </button>
+          {debugOpen && (
+            <DebugDrawer entries={debugLog} onClear={() => { clearDebugLog(); setDebugLog([]); }} />
+          )}
+        </div>
 
         {/* Offer history */}
         {history.length > 0 && (
@@ -810,9 +1024,12 @@ function OfferCard({
     <div className="group relative overflow-hidden rounded-2xl border border-border bg-card p-5 shadow-card transition hover:shadow-elevated">
       <div className="flex items-start justify-between">
         <div className="text-3xl" aria-hidden>{offer.emoji || emoji}</div>
-        <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">
-          −{offer.discountPct}%
-        </span>
+        <div className="flex items-center gap-1.5">
+          <SourceBadge source={liveOffer.source} />
+          <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">
+            −{offer.discountPct}%
+          </span>
+        </div>
       </div>
       <h3 className="mt-3 font-display text-lg font-semibold leading-tight text-foreground">
         {offer.headline}
@@ -962,6 +1179,153 @@ function FloatingOffer({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ===== Source badge =====
+// Translates the raw source string from the offer engine into a friendly
+// label so the user can see whether a card came from the AI or a fallback.
+function SourceBadge({ source }: { source: string }) {
+  const map: Record<string, { label: string; cls: string; title: string }> = {
+    ai: { label: "✨ AI", cls: "bg-brand-soft text-brand", title: "Generated live by the AI gateway" },
+    timeout: { label: "⏱ Fallback", cls: "bg-warning/15 text-warning", title: "AI gateway timed out after 10s — using fallback offer" },
+    "rate-limited": { label: "🚦 Fallback", cls: "bg-warning/15 text-warning", title: "AI gateway rate-limited — using fallback offer" },
+    credits: { label: "💳 Fallback", cls: "bg-warning/15 text-warning", title: "AI credits exhausted — using fallback offer" },
+    "ai-error": { label: "⚠️ Fallback", cls: "bg-warning/15 text-warning", title: "AI gateway error — using fallback offer" },
+    "no-tool-call": { label: "⚠️ Fallback", cls: "bg-warning/15 text-warning", title: "AI returned no tool call — using fallback offer" },
+    "fallback-no-key": { label: "🔑 Fallback", cls: "bg-warning/15 text-warning", title: "AI key not configured — using fallback offer" },
+    exception: { label: "⚠️ Fallback", cls: "bg-warning/15 text-warning", title: "AI gateway threw — using fallback offer" },
+  };
+  const entry = map[source] ?? { label: source, cls: "bg-secondary text-foreground", title: `Source: ${source}` };
+  return (
+    <span
+      title={entry.title}
+      className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${entry.cls}`}
+    >
+      {entry.label}
+    </span>
+  );
+}
+
+// ===== Debug drawer =====
+// Renders a chronological log of every regeneration attempt. Each entry shows
+// the exact context inputs the engine saw, whether it hit the live-context
+// cache, and which consent-gated requests were skipped.
+function DebugDrawer({ entries, onClear }: { entries: DebugEntry[]; onClear: () => void }) {
+  return (
+    <div className="mt-3 rounded-xl border border-border bg-card p-4 shadow-card">
+      <div className="mb-3 flex items-center justify-between">
+        <p className="font-display text-xs font-semibold uppercase tracking-widest text-brand">
+          Debug · regeneration log
+        </p>
+        <button
+          onClick={onClear}
+          className="rounded-md border border-border bg-background px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-secondary"
+        >
+          Clear
+        </button>
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          No regeneration attempts yet. Toggle a consent switch or pick a city to see live entries.
+        </p>
+      ) : (
+        <ul className="max-h-[360px] space-y-2 overflow-y-auto pr-1">
+          {entries.map((e) => (
+            <li
+              key={e.id}
+              className="rounded-md border border-border bg-background/50 p-2.5 text-[11px] text-foreground"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium">
+                  {e.kind === "context" && "🛰 "}
+                  {e.kind === "generate" && "✨ "}
+                  {e.kind === "refresh" && "🔄 "}
+                  {e.kind === "retry" && "🔁 "}
+                  {e.kind === "consent" && "🔐 "}
+                  {e.summary}
+                </span>
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  {new Date(e.timestamp).toLocaleTimeString()}
+                </span>
+              </div>
+              {(e.inputs || e.cache || e.requestStatus || e.consent) && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5 text-[10px]">
+                  {e.cache && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 font-medium ${
+                        e.cache === "hit" ? "bg-success/15 text-success" : "bg-brand-soft text-brand"
+                      }`}
+                    >
+                      cache: {e.cache}
+                    </span>
+                  )}
+                  {e.inputs?.tempC !== undefined && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      🌡 {e.inputs.tempC}°C · {e.inputs.condition}
+                    </span>
+                  )}
+                  {e.inputs?.hour !== undefined && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      🕒 {e.inputs.weekday} {String(e.inputs.hour).padStart(2, "0")}:00
+                    </span>
+                  )}
+                  {e.inputs?.density !== undefined && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      📉 density {(e.inputs.density * 100).toFixed(0)}%
+                    </span>
+                  )}
+                  {e.inputs?.intent && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      🧭 {e.inputs.intent}
+                    </span>
+                  )}
+                  {e.inputs?.merchant && (
+                    <span className="rounded-full bg-secondary px-1.5 py-0.5">
+                      🏪 {e.inputs.merchant}
+                    </span>
+                  )}
+                  {e.source && (
+                    <span className="rounded-full bg-brand-soft px-1.5 py-0.5 text-brand">
+                      source: {e.source}
+                      {typeof e.durationMs === "number" && ` · ${e.durationMs}ms`}
+                    </span>
+                  )}
+                  {e.requestStatus &&
+                    Object.entries(e.requestStatus).map(([k, v]) => (
+                      <span
+                        key={k}
+                        className={`rounded-full px-1.5 py-0.5 ${
+                          v === "skipped"
+                            ? "bg-muted text-muted-foreground"
+                            : v === "failed"
+                            ? "bg-warning/15 text-warning"
+                            : v === "fallback"
+                            ? "bg-brand-soft text-brand"
+                            : "bg-success/10 text-success"
+                        }`}
+                      >
+                        {k}: {v}
+                      </span>
+                    ))}
+                  {e.consent &&
+                    Object.entries(e.consent).map(([k, v]) => (
+                      <span
+                        key={`c-${k}`}
+                        className={`rounded-full px-1.5 py-0.5 ${
+                          v ? "bg-success/10 text-success" : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {k}: {v ? "on" : "off"}
+                      </span>
+                    ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

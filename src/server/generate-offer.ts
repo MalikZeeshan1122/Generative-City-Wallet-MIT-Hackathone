@@ -78,21 +78,20 @@ MERCHANT RULE:
 Generate the perfect offer for this exact moment.`;
 
     try {
-      // Bound the AI call so a slow gateway never causes the worker to 504
-      // (the platform kills us at ~30s; we'd rather show the fallback offer
-      // and surface "source: timeout" than spin a request the user sees fail).
+      // Bound the upstream AI call so the server function never gets stuck
+      // for the full 30 s platform limit. The client also runs a 10 s
+      // countdown — both must agree on the deadline.
       const ctrl = new AbortController();
-      const timeoutMs = 10_000;
-      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      const timer = setTimeout(() => ctrl.abort(), 10_000);
       let res: Response;
       try {
         res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+        signal: ctrl.signal,
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
-        signal: ctrl.signal,
         body: JSON.stringify({
           model: "google/gemini-2.5-flash",
           messages: [
@@ -131,7 +130,7 @@ Generate the perfect offer for this exact moment.`;
           ],
           tool_choice: { type: "function", function: { name: "emit_offer" } },
         }),
-        });
+      });
       } finally {
         clearTimeout(timer);
       }
@@ -161,10 +160,10 @@ Generate the perfect offer for this exact moment.`;
       parsed.priceAfter = +(parsed.priceBefore * (1 - parsed.discountPct / 100)).toFixed(2);
       return { offer: parsed, source: "ai" as const };
     } catch (e) {
-      if ((e as { name?: string })?.name === "AbortError") {
-        await logServerEvent("warn", `AI gateway timed out after ${10_000}ms — using fallback`, {
+      const isAbort = e instanceof Error && (e.name === "AbortError" || e.message?.includes("aborted"));
+      if (isAbort) {
+        await logServerEvent("warn", "AI gateway timed out after 10s — using fallback", {
           city: context.city,
-          merchant: context.nearbyMerchant?.name,
         });
         return { offer: FALLBACK(context, rule), source: "timeout" as const };
       }
