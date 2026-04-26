@@ -806,6 +806,46 @@ function Demo() {
               </button>
               {source && <p className="mt-2 text-[10px] uppercase tracking-widest text-muted-foreground">source: {source}</p>}
             </Panel>
+
+            <Panel title="Live context cache" subtitle={`TTL ${Math.round(CONTEXT_TTL_MS / 1000)}s · per city`}>
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <Stat label="Hits" value={String(cacheStats.hits)} tone="success" />
+                <Stat label="Misses" value={String(cacheStats.misses)} />
+                <Stat
+                  label="Entries"
+                  value={String(contextCache.size)}
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                Last fetch:{" "}
+                {cacheStats.lastFetchAt
+                  ? `${Math.max(0, Math.round((nowTick - cacheStats.lastFetchAt) / 1000))}s ago`
+                  : "—"}
+                {cacheStats.lastFetchKey ? ` · ${cacheStats.lastFetchKey}` : ""}
+              </p>
+              {cacheTtlSecondsLeft !== null && (
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Current city expires in{" "}
+                  <span className="font-medium text-foreground">
+                    {cacheTtlSecondsLeft}s
+                  </span>
+                </p>
+              )}
+              <div className="mt-3 flex items-center gap-2">
+                <button
+                  onClick={handleClearCache}
+                  className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
+                  title="Clear all cached live-context entries"
+                >
+                  {cacheCleared ? "Cleared ✓" : "Clear cache"}
+                </button>
+                <span className="text-[10px] text-muted-foreground">
+                  Forces fresh weather + merchant data on next pick
+                </span>
+              </div>
+              {/* hidden tick references so React re-renders on cache changes */}
+              <span className="sr-only">{cacheTick}</span>
+            </Panel>
           </aside>
 
           {/* PHONE + FLOW */}
