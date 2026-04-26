@@ -270,6 +270,45 @@ function Merchant() {
   const persistedPdfPrefs = useMemo(loadPdfPrefs, []);
   const [pdfPrefs, setPdfPrefs] = useState<PdfPrefs>(persistedPdfPrefs);
 
+  // Field-level validation errors (Zod messages, keyed by field name)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // Place-edit errors
+  const [placeErrors, setPlaceErrors] = useState<{ city?: string; locality?: string }>({});
+
+  function validateRule(): boolean {
+    const res = merchantRuleSchema.safeParse({
+      goal,
+      maxDiscountPct: maxDiscount,
+      itemHint: item,
+      toneHint: tone,
+    });
+    if (res.success) {
+      setFieldErrors({});
+      return true;
+    }
+    const errs: Record<string, string> = {};
+    for (const issue of res.error.issues) {
+      const k = String(issue.path[0] ?? "form");
+      if (!errs[k]) errs[k] = issue.message;
+    }
+    setFieldErrors(errs);
+    log("error", `Validation failed · ${Object.values(errs).join(" · ")}`);
+    return false;
+  }
+
+  function validatePlace(): boolean {
+    const res = placeSchema.safeParse({ city: cityDraft, locality: localityDraft });
+    if (res.success) { setPlaceErrors({}); return true; }
+    const errs: { city?: string; locality?: string } = {};
+    for (const issue of res.error.issues) {
+      const k = String(issue.path[0] ?? "form") as "city" | "locality";
+      if (!errs[k]) errs[k] = issue.message;
+    }
+    setPlaceErrors(errs);
+    log("error", `Place validation failed · ${Object.values(errs).join(" · ")}`);
+    return false;
+  }
+
   // Persist PDF prefs whenever they change
   useEffect(() => { savePdfPrefs(pdfPrefs); }, [pdfPrefs]);
 
