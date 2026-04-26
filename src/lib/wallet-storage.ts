@@ -3,6 +3,45 @@ import type { GeneratedOffer, NearbyMerchant, CityContext } from "@/lib/context-
 const WALLET_KEY = "citywallet:wallet:v1";
 const HISTORY_KEY = "citywallet:history:v1";
 const PRIVACY_KEY = "citywallet:privacyMode:v1";
+const CONSENT_KEY = "citywallet:consent:v1";
+
+// ===== Granular consent (location / movement / weather / telemetry) =====
+export type ConsentKey = "location" | "movement" | "weather" | "telemetry";
+export type ConsentState = Record<ConsentKey, boolean>;
+
+export const DEFAULT_CONSENT: ConsentState = {
+  location: true,
+  movement: true,
+  weather: true,
+  telemetry: false,
+};
+
+export function getConsent(): ConsentState {
+  if (typeof window === "undefined") return DEFAULT_CONSENT;
+  try {
+    const raw = window.localStorage.getItem(CONSENT_KEY);
+    if (!raw) return DEFAULT_CONSENT;
+    return { ...DEFAULT_CONSENT, ...JSON.parse(raw) } as ConsentState;
+  } catch {
+    return DEFAULT_CONSENT;
+  }
+}
+
+export function setConsent(next: ConsentState) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(CONSENT_KEY, JSON.stringify(next));
+    window.dispatchEvent(
+      new CustomEvent("citywallet:storage", { detail: { key: CONSENT_KEY } })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function setConsentKey(k: ConsentKey, v: boolean) {
+  setConsent({ ...getConsent(), [k]: v });
+}
 
 export type StoredOffer = {
   id: string;
