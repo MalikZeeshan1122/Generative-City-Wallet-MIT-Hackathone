@@ -463,7 +463,7 @@ function Demo() {
                     {QUICK_CITIES.map((c) => (
                       <button
                         key={c.label}
-                        onClick={() => useCity(c)}
+                        onClick={() => useCity(c, { source: "quick" })}
                         disabled={locating || loading}
                         className="rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground transition hover:bg-secondary disabled:opacity-60"
                       >
@@ -508,8 +508,12 @@ function Demo() {
                           <button
                             onClick={() => {
                               setSearchResults([]);
-                              setSearchQ(r.label.split(",")[0] ?? r.label);
-                              void useCity({ label: r.label.split(",")[0] ?? r.label, lat: r.lat, lon: r.lon });
+                              const shortLabel = r.label.split(",")[0] ?? r.label;
+                              setSearchQ(shortLabel);
+                              void useCity(
+                                { label: shortLabel, lat: r.lat, lon: r.lon },
+                                { source: "search", query: searchQ || shortLabel }
+                              );
                             }}
                             className="block w-full truncate px-2.5 py-1.5 text-left text-xs hover:bg-secondary"
                             title={r.label}
