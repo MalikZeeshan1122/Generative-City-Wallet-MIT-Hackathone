@@ -772,6 +772,58 @@ export function LiveOffersExperience() {
               <span className="font-medium">{status.reason}</span>
             </div>
           )}
+
+          {/* Per-merchant generation progress (10s countdown) */}
+          {Object.values(genStates).some((g) => g.kind === "running") && (
+            <div className="mb-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {Object.values(genStates)
+                .filter((g): g is Extract<GenState, { kind: "running" }> => g.kind === "running")
+                .map((g) => {
+                  const elapsed = now - g.startedAt;
+                  const pct = Math.min(100, Math.round((elapsed / 10_000) * 100));
+                  const secLeft = Math.max(0, Math.ceil((10_000 - elapsed) / 1000));
+                  return (
+                    <div
+                      key={g.merchantId}
+                      className="rounded-xl border border-border bg-card p-3 shadow-card"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="truncate font-medium text-foreground">
+                          ✨ Generating · {g.merchantName}
+                        </span>
+                        <span className="font-mono text-muted-foreground">{secLeft}s</span>
+                      </div>
+                      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className="h-full bg-gradient-brand transition-[width] duration-500 ease-out"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+
+          {/* Retry banner — only visible when there are failed/timed-out attempts. */}
+          {failedMerchants.length > 0 && (
+            <div className="mb-4 flex flex-col gap-2 rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground shadow-card sm:flex-row sm:items-center sm:justify-between">
+              <span>
+                ⚠️ {failedMerchants.length} offer{failedMerchants.length === 1 ? "" : "s"} failed or
+                timed out. The card{failedMerchants.length === 1 ? "" : "s"} above show the fallback.
+              </span>
+              <button
+                onClick={retryFailedGenerations}
+                disabled={Object.values(genStates).some((g) => g.kind === "running")}
+                className="self-start rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95 active:scale-[0.98] disabled:opacity-60 sm:self-auto"
+              >
+                🔁 Retry generation
+              </button>
+            </div>
+          )}
+
           {visibleOffers.length === 0 && status.kind === "generating" && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: status.total }).map((_, i) => (
