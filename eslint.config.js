@@ -24,5 +24,28 @@ export default tseslint.config(
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
+  {
+    // Route files are processed by TanStack's code-splitter, which extracts
+    // the route component into a separate chunk. Helpers declared *after*
+    // the route component are not in scope of the split chunk and crash at
+    // runtime with "X is not defined" — even though TS happily hoists them.
+    // Enforce define-before-use here to catch that class of bug pre-build.
+    files: ["src/routes/**/*.{ts,tsx}"],
+    rules: {
+      "no-use-before-define": "off",
+      "@typescript-eslint/no-use-before-define": [
+        "warn",
+        {
+          functions: true,
+          classes: true,
+          variables: true,
+          enums: true,
+          typedefs: false,
+          ignoreTypeReferences: true,
+          allowNamedExports: true,
+        },
+      ],
+    },
+  },
   eslintPluginPrettier,
 );
