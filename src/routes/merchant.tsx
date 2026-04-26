@@ -411,12 +411,18 @@ function Merchant() {
           setLocStatus("denied");
           log("warn", "User denied location permission.");
         } else {
-          setLocError(err.message);
+          const friendly =
+            err.code === err.TIMEOUT
+              ? "Your browser took too long to return a location. This often happens indoors or on desktop without GPS. Try again, or move closer to a window."
+              : err.code === err.POSITION_UNAVAILABLE
+              ? "Your device couldn't determine a position right now. Check that location services are on and try again."
+              : err.message;
+          setLocError(friendly);
           setLocStatus("error");
-          log("error", `Geolocation error: ${err.message}`);
+          log("error", `Geolocation error (code ${err.code}): ${err.message}`);
         }
       },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60_000 }
+      { enableHighAccuracy: false, timeout: 30000, maximumAge: 5 * 60_000 }
     );
   }
 
