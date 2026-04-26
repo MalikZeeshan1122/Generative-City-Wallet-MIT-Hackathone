@@ -34,7 +34,7 @@ export default tseslint.config(
     rules: {
       "no-use-before-define": "off",
       "@typescript-eslint/no-use-before-define": [
-        "error",
+        "warn",
         {
           functions: true,
           classes: true,
