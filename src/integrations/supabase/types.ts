@@ -47,6 +47,110 @@ export type Database = {
         }
         Relationships: []
       }
+      offer_events: {
+        Row: {
+          city: string | null
+          event: string
+          id: string
+          merchant_name: string | null
+          meta: Json | null
+          occurred_at: string
+          offer_id: string | null
+        }
+        Insert: {
+          city?: string | null
+          event: string
+          id?: string
+          merchant_name?: string | null
+          meta?: Json | null
+          occurred_at?: string
+          offer_id?: string | null
+        }
+        Update: {
+          city?: string | null
+          event?: string
+          id?: string
+          merchant_name?: string | null
+          meta?: Json | null
+          occurred_at?: string
+          offer_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "offer_events_offer_id_fkey"
+            columns: ["offer_id"]
+            isOneToOne: false
+            referencedRelation: "offers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      offers: {
+        Row: {
+          accepted_at: string | null
+          city: string | null
+          device_id: string | null
+          expires_at: string | null
+          generated_at: string
+          id: string
+          locality: string | null
+          merchant_category: string | null
+          merchant_distance_m: number | null
+          merchant_name: string
+          offer: Json
+          redeemed_at: string | null
+          signals: Json
+          source: string | null
+          status: string
+          token: string
+          txn_density: number | null
+          weather_condition: string | null
+          weather_temp_c: number | null
+        }
+        Insert: {
+          accepted_at?: string | null
+          city?: string | null
+          device_id?: string | null
+          expires_at?: string | null
+          generated_at?: string
+          id?: string
+          locality?: string | null
+          merchant_category?: string | null
+          merchant_distance_m?: number | null
+          merchant_name: string
+          offer: Json
+          redeemed_at?: string | null
+          signals?: Json
+          source?: string | null
+          status?: string
+          token: string
+          txn_density?: number | null
+          weather_condition?: string | null
+          weather_temp_c?: number | null
+        }
+        Update: {
+          accepted_at?: string | null
+          city?: string | null
+          device_id?: string | null
+          expires_at?: string | null
+          generated_at?: string
+          id?: string
+          locality?: string | null
+          merchant_category?: string | null
+          merchant_distance_m?: number | null
+          merchant_name?: string
+          offer?: Json
+          redeemed_at?: string | null
+          signals?: Json
+          source?: string | null
+          status?: string
+          token?: string
+          txn_density?: number | null
+          weather_condition?: string | null
+          weather_temp_c?: number | null
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
