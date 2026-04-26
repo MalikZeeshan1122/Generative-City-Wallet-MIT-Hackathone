@@ -346,9 +346,10 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
       condition,
       hour,
       weekday,
-      // Movement consent: if withdrawn, the user-intent classifier (the on-device
-      // signal that infers "browsing" vs "commuting") is paused.
-      userIntent: allowMovement ? "browsing" : "unknown",
+      // Movement consent: if withdrawn, the on-device user-intent classifier
+      // (browsing vs. commuting) is paused — we fall back to "stationary" as a
+      // neutral default so downstream prompts don't infer behaviour.
+      userIntent: allowMovement ? "browsing" : "stationary",
       nearbyMerchant,
       localEvent: undefined,
     };
