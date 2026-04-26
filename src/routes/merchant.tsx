@@ -152,6 +152,9 @@ function saveAnalytics(a: Analytics) {
 
 function Merchant() {
   const search = useSearch({ from: "/merchant" });
+  // Read persisted prefs once before initialising state
+  const persistedPrefs = useMemo(loadPrefs, []);
+  const persistedAnalytics = useMemo(loadAnalytics, []);
 
   const [goal, setGoal] = useState("Fill quiet lunch hour");
   const [maxDiscount, setMaxDiscount] = useState(20);
@@ -162,8 +165,14 @@ function Merchant() {
   // Live location + privacy state
   const [locStatus, setLocStatus] = useState<LocStatus>("idle");
   const [locError, setLocError] = useState<string>("");
-  const [privacyMode, setPrivacyMode] = useState<boolean>(search.privacy !== "0");
-  const [radius, setRadius] = useState(400);
+  // URL takes precedence over persisted prefs for privacy, then prefs, then default (true)
+  const [privacyMode, setPrivacyMode] = useState<boolean>(
+    search.privacy !== undefined ? search.privacy !== "0" : (persistedPrefs.privacyMode ?? true)
+  );
+  const [radius, setRadius] = useState<number>(persistedPrefs.radius ?? 400);
+
+  // Share-link validation banner
+  const [shareLinkError, setShareLinkError] = useState<string>(search.__invalid?.reason ?? "");
 
   // Hydrate from share-context URL (city/locality only — never coordinates)
   const initialCtx = useMemo<CityContext>(() => {
@@ -178,13 +187,15 @@ function Merchant() {
   const [merchantsStatus, setMerchantsStatus] = useState<MerchantsStatus>("idle");
   const [merchantsError, setMerchantsError] = useState<string>("");
   const [merchantQuery, setMerchantQuery] = useState("");
-  const [selectedMerchantId, setSelectedMerchantId] = useState<string | null>(null);
+  const [selectedMerchantId, setSelectedMerchantId] = useState<string | null>(persistedPrefs.lastMerchant?.id ?? null);
   const [editingPlace, setEditingPlace] = useState(false);
   const [cityDraft, setCityDraft] = useState(initialCtx.city);
   const [localityDraft, setLocalityDraft] = useState(initialCtx.locality ?? "");
   const [offer, setOffer] = useState<GeneratedOffer | null>(null);
   const [offerSource, setOfferSource] = useState<string>("");
   const [offerLoading, setOfferLoading] = useState(false);
+  const [analytics, setAnalytics] = useState<Analytics>(persistedAnalytics);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   // Activity log
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -221,10 +232,58 @@ function Merchant() {
     if (search.city) {
       log("info", `Hydrated from shared context · ${search.city}${search.locality ? " · " + search.locality : ""}`);
     }
+    if (search.__invalid) {
+      log("error", `Invalid share link · ${search.__invalid.reason}`);
+    }
+    if (persistedPrefs.radius || persistedPrefs.privacyMode !== undefined || persistedPrefs.lastMerchant) {
+      log("info", `Restored saved prefs · radius ${persistedPrefs.radius ?? 400}m · privacy ${persistedPrefs.privacyMode === false ? "off" : "on"}${persistedPrefs.lastMerchant ? " · last merchant " + persistedPrefs.lastMerchant.name : ""}`);
+    }
+    // Hydrate context with last selected merchant from prefs (so the offer reflects it on initial render)
+    if (persistedPrefs.lastMerchant) {
+      const m = persistedPrefs.lastMerchant;
+      const next: CityContext = {
+        ...initialCtx,
+        nearbyMerchant: {
+          name: m.name, category: m.category, distanceM: m.distanceM,
+          transactionDensity: m.transactionDensity, inventoryNote: initialCtx.nearbyMerchant.inventoryNote,
+        },
+      };
+      setCtx(next);
+      log("info", "Initial preview offer using last selected merchant.");
+      generateForContext(next);
+      return;
+    }
     log("info", "Initial preview offer for default Stuttgart context.");
     generateForContext(initialCtx);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Persist prefs whenever radius / privacy / selected merchant change
+  useEffect(() => {
+    const m = merchants.find((x) => x.id === selectedMerchantId) ?? null;
+    const lastMerchant = m
+      ? { id: m.id, name: m.name, category: m.category, distanceM: m.distanceM, transactionDensity: m.transactionDensity }
+      : persistedPrefs.lastMerchant ?? null;
+    savePrefs({ radius, privacyMode, lastMerchant });
+  }, [radius, privacyMode, selectedMerchantId, merchants, persistedPrefs.lastMerchant]);
+
+  // Persist analytics whenever they change
+  useEffect(() => { saveAnalytics(analytics); }, [analytics]);
+
+  /* ===== Analytics helpers ===== */
+  function bumpAnalytics(merchantKey: string, name: string, category: string, kind: "regenerated" | "accepted" | "dismissed") {
+    setAnalytics((prev) => {
+      const existing = prev[merchantKey] ?? { name, category, regenerated: 0, accepted: 0, dismissed: 0 };
+      return { ...prev, [merchantKey]: { ...existing, name, category, [kind]: existing[kind] + 1 } };
+    });
+  }
+  function clearAnalytics() {
+    setAnalytics({});
+    log("info", "Cleared local analytics.");
+  }
+  function currentMerchantKey(): string {
+    return selectedMerchantId ?? `ctx:${ctx.nearbyMerchant.name}`;
+  }
 
   function startLocation() {
     setLocError("");
