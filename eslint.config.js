@@ -22,6 +22,23 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
       "@typescript-eslint/no-unused-vars": "off",
+      // Catch references to identifiers that are not (yet) defined.
+      // typescript-eslint disables core no-undef (TS handles types), but TS
+      // permits hoisted function refs that the bundler's code-splitter can
+      // break. no-use-before-define on functions surfaces that risk.
+      "no-use-before-define": "off",
+      "@typescript-eslint/no-use-before-define": [
+        "error",
+        {
+          functions: true,
+          classes: true,
+          variables: true,
+          enums: true,
+          typedefs: false,
+          ignoreTypeReferences: true,
+          allowNamedExports: true,
+        },
+      ],
     },
   },
   eslintPluginPrettier,
