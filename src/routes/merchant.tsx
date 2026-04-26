@@ -635,6 +635,7 @@ function Merchant() {
         setMerchantsError(res.merchantsError);
         setMerchantsStatus("failed");
         log("error", `Retry failed: ${res.merchantsError}`);
+        pushFailure("merchants", res.merchantsError, retryMerchants);
       } else if (res.merchants.length === 0) {
         setMerchants([]);
         setMerchantsStatus("empty");
@@ -649,6 +650,7 @@ function Merchant() {
       setMerchantsError(e?.message ?? "Retry failed");
       setMerchantsStatus("failed");
       log("error", `Retry exception: ${e?.message ?? "unknown"}`);
+      pushFailure("merchants", e?.message ?? "Retry failed", retryMerchants);
     }
   }
 
