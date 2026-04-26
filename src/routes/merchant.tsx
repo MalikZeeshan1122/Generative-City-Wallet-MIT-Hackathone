@@ -314,6 +314,7 @@ function Merchant() {
     }
     setFieldErrors(errs);
     log("error", `Validation failed · ${Object.values(errs).join(" · ")}`);
+    pushFailure("validation", `Rules form: ${Object.values(errs).join(" · ")}`);
     return false;
   }
 
@@ -327,6 +328,7 @@ function Merchant() {
     }
     setPlaceErrors(errs);
     log("error", `Place validation failed · ${Object.values(errs).join(" · ")}`);
+    pushFailure("validation", `Place editor: ${Object.values(errs).join(" · ")}`);
     return false;
   }
 
