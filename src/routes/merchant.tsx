@@ -344,6 +344,58 @@ function Merchant() {
     setLogs([]);
   }
 
+  /* ===== Offer history (per session, in-memory) ===== */
+  const [history, setHistory] = useState<OfferHistoryEntry[]>([]);
+  const historyIdRef = useRef(0);
+  const [compareIds, setCompareIds] = useState<[number?, number?]>([]);
+
+  function pushHistoryEntry(o: GeneratedOffer, source: string, atCtx: CityContext, atRule: MerchantRule) {
+    historyIdRef.current += 1;
+    const entry: OfferHistoryEntry = {
+      id: historyIdRef.current,
+      ts: Date.now(),
+      offer: o,
+      source,
+      merchantName: atCtx.nearbyMerchant.name,
+      merchantCategory: atCtx.nearbyMerchant.category,
+      city: atCtx.city,
+      rule: { ...atRule },
+    };
+    setHistory((prev) => [entry, ...prev].slice(0, 25));
+  }
+  function clearHistory() {
+    setHistory([]);
+    setCompareIds([]);
+    log("info", "Cleared offer history.");
+  }
+  function toggleCompare(id: number) {
+    setCompareIds(([a, b]) => {
+      if (a === id) return [b, undefined];
+      if (b === id) return [a, undefined];
+      if (a === undefined) return [id, b];
+      if (b === undefined) return [a, id];
+      // Both filled — replace the older slot.
+      return [b, id];
+    });
+  }
+
+  /* ===== Failure aggregator (validation + server-call) ===== */
+  const [failures, setFailures] = useState<Failure[]>([]);
+  const failureIdRef = useRef(0);
+  function pushFailure(source: FailureSource, message: string, retry?: () => void) {
+    failureIdRef.current += 1;
+    setFailures((prev) => [
+      { id: failureIdRef.current, ts: Date.now(), source, message, retry },
+      ...prev,
+    ].slice(0, 12));
+  }
+  function dismissFailure(id: number) {
+    setFailures((prev) => prev.filter((f) => f.id !== id));
+  }
+  function clearFailures() {
+    setFailures([]);
+  }
+
   // Last successful coords (kept ONLY in memory, only when privacyMode = false) — used for retry
   const lastCoordsRef = useRef<{ lat: number; lon: number } | null>(null);
 
