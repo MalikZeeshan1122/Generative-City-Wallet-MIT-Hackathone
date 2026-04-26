@@ -565,6 +565,7 @@ function Merchant() {
             setMerchants([]);
             setMerchantsError(res.merchantsError);
             setMerchantsStatus("failed");
+            pushFailure("merchants", res.merchantsError, retryMerchants);
           } else if (res.merchants.length === 0) {
             log("warn", `No merchants found within ${radius}m.`);
             setMerchants([]);
@@ -584,6 +585,7 @@ function Merchant() {
           setMerchantsStatus("failed");
           setMerchantsError(msg);
           log("error", `Live context fetch failed: ${msg}`);
+          pushFailure("live-context", msg, confirmLocation);
         }
       },
       (err) => {
@@ -591,6 +593,7 @@ function Merchant() {
           setLocStatus("denied");
           log("warn", "User denied location permission.");
           fireAndForgetLog("warn", "geolocation", "Permission denied", { code: err.code });
+          pushFailure("geolocation", "Permission denied — type your city manually or re-allow in browser settings.", startLocation);
         } else {
           const friendly =
             err.code === err.TIMEOUT
@@ -604,6 +607,7 @@ function Merchant() {
           fireAndForgetLog("error", "geolocation", `Geolocation error code ${err.code}`, {
             code: err.code, message: err.message,
           });
+          pushFailure("geolocation", friendly, confirmLocation);
         }
       },
       { enableHighAccuracy: false, timeout: 30000, maximumAge: 5 * 60_000 }
