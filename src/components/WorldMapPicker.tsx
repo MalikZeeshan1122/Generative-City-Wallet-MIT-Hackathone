@@ -38,11 +38,6 @@ export function WorldMapPicker({
     const y = ((e.clientY - rect.top) / rect.height) * VIEW_H;
     const { lat, lon } = unproject(x, y);
     setMarker({ lat, lon });
-    onPick({
-      lat: +lat.toFixed(4),
-      lon: +lon.toFixed(4),
-      label: `Pin (${lat.toFixed(2)}, ${lon.toFixed(2)})`,
-    });
   }
 
   const markerPos = marker ? project(marker.lat, marker.lon) : null;
@@ -60,6 +55,68 @@ export function WorldMapPicker({
     { name: "Sydney", lat: -33.8688, lon: 151.2093 },
     { name: "LA", lat: 34.0522, lon: -118.2437 },
   ];
+
+  // Extended reference list used only for the nearest-city estimate label.
+  const refCities = [
+    ...cities,
+    { name: "Paris", lat: 48.8566, lon: 2.3522 },
+    { name: "Madrid", lat: 40.4168, lon: -3.7038 },
+    { name: "Rome", lat: 41.9028, lon: 12.4964 },
+    { name: "Istanbul", lat: 41.0082, lon: 28.9784 },
+    { name: "Moscow", lat: 55.7558, lon: 37.6173 },
+    { name: "Dubai", lat: 25.2048, lon: 55.2708 },
+    { name: "Cairo", lat: 30.0444, lon: 31.2357 },
+    { name: "Nairobi", lat: -1.2921, lon: 36.8219 },
+    { name: "Beijing", lat: 39.9042, lon: 116.4074 },
+    { name: "Shanghai", lat: 31.2304, lon: 121.4737 },
+    { name: "Singapore", lat: 1.3521, lon: 103.8198 },
+    { name: "Bangkok", lat: 13.7563, lon: 100.5018 },
+    { name: "Jakarta", lat: -6.2088, lon: 106.8456 },
+    { name: "Seoul", lat: 37.5665, lon: 126.978 },
+    { name: "Toronto", lat: 43.6532, lon: -79.3832 },
+    { name: "Mexico City", lat: 19.4326, lon: -99.1332 },
+    { name: "Buenos Aires", lat: -34.6037, lon: -58.3816 },
+    { name: "Lima", lat: -12.0464, lon: -77.0428 },
+    { name: "Chicago", lat: 41.8781, lon: -87.6298 },
+    { name: "Vancouver", lat: 49.2827, lon: -123.1207 },
+    { name: "Stockholm", lat: 59.3293, lon: 18.0686 },
+    { name: "Oslo", lat: 59.9139, lon: 10.7522 },
+    { name: "Amsterdam", lat: 52.3676, lon: 4.9041 },
+    { name: "Vienna", lat: 48.2082, lon: 16.3738 },
+    { name: "Athens", lat: 37.9838, lon: 23.7275 },
+    { name: "Lisbon", lat: 38.7223, lon: -9.1393 },
+    { name: "Auckland", lat: -36.8485, lon: 174.7633 },
+    { name: "Honolulu", lat: 21.3069, lon: -157.8583 },
+  ];
+
+  function nearestCity(lat: number, lon: number) {
+    const toRad = (x: number) => (x * Math.PI) / 180;
+    let best: { name: string; km: number } | null = null;
+    for (const c of refCities) {
+      const dLat = toRad(c.lat - lat);
+      const dLon = toRad(c.lon - lon);
+      const a =
+        Math.sin(dLat / 2) ** 2 +
+        Math.cos(toRad(lat)) * Math.cos(toRad(c.lat)) * Math.sin(dLon / 2) ** 2;
+      const km = 2 * 6371 * Math.asin(Math.sqrt(a));
+      if (!best || km < best.km) best = { name: c.name, km };
+    }
+    return best;
+  }
+
+  const estimate = marker ? nearestCity(marker.lat, marker.lon) : null;
+
+  function confirm() {
+    if (!marker) return;
+    const label = estimate
+      ? `Near ${estimate.name} (${marker.lat.toFixed(2)}, ${marker.lon.toFixed(2)})`
+      : `Pin (${marker.lat.toFixed(2)}, ${marker.lon.toFixed(2)})`;
+    onPick({
+      lat: +marker.lat.toFixed(4),
+      lon: +marker.lon.toFixed(4),
+      label,
+    });
+  }
 
   return (
     <div className="overflow-hidden rounded-xl border border-border bg-background">
@@ -134,13 +191,30 @@ export function WorldMapPicker({
           </g>
         )}
       </svg>
-      <div className="flex items-center justify-between gap-3 border-t border-border bg-card px-3 py-2 text-[11px] text-muted-foreground">
-        <span>Click anywhere on the map to drop a pin and load live offers from there.</span>
-        {marker && (
-          <span className="font-mono text-foreground">
-            {marker.lat.toFixed(2)}°, {marker.lon.toFixed(2)}°
-          </span>
+      <div className="flex flex-col gap-2 border-t border-border bg-card px-3 py-2 text-[11px] text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+        {!marker ? (
+          <span>Click anywhere on the map to drop a pin and preview the location.</span>
+        ) : (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-mono text-foreground">
+              {marker.lat.toFixed(4)}°, {marker.lon.toFixed(4)}°
+            </span>
+            {estimate && (
+              <span className="text-muted-foreground">
+                · near <span className="font-medium text-foreground">{estimate.name}</span>
+                <span className="ml-1 opacity-70">(~{Math.round(estimate.km).toLocaleString()} km)</span>
+              </span>
+            )}
+          </div>
         )}
+        <button
+          type="button"
+          onClick={confirm}
+          disabled={!marker}
+          className="self-start rounded-md bg-gradient-brand px-3 py-1.5 text-[11px] font-semibold text-brand-foreground shadow-elevated disabled:cursor-not-allowed disabled:opacity-50 sm:self-auto"
+        >
+          Confirm location
+        </button>
       </div>
     </div>
   );
