@@ -106,6 +106,21 @@ export function LiveOffersExperience() {
     });
   }, []);
 
+  // Re-run the offer pipeline whenever granular consent changes, so toggles
+  // take effect immediately without waiting for the 10-minute refresh.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let lastConsent = JSON.stringify(getConsent());
+    return subscribeStorage(() => {
+      const next = JSON.stringify(getConsent());
+      if (next === lastConsent) return;
+      lastConsent = next;
+      if (lastCoords) {
+        runWithCoords(lastCoords.lat, lastCoords.lon);
+      }
+    });
+  }, [lastCoords, runWithCoords]);
+
   // Tick "now" once a second so the auto-refresh countdown updates
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
