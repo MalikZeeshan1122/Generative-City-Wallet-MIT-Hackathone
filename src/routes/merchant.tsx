@@ -606,6 +606,10 @@ function Merchant() {
   }
 
   function applyManualPlace() {
+    if (!validatePlace()) {
+      toast.error("Fix place errors", { description: "Check the highlighted fields." });
+      return;
+    }
     const next: CityContext = { ...ctx, city: cityDraft || ctx.city, locality: localityDraft || undefined };
     setCtx(next);
     setEditingPlace(false);
