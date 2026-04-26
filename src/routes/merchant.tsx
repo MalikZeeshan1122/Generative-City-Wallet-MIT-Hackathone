@@ -416,6 +416,7 @@ function Merchant() {
       const res = await generateOffer({ data: { context: next, rule } });
       setOffer(res.offer);
       setOfferSource(res.source);
+      pushHistoryEntry(res.offer, res.source, next, rule);
       log("ok", `Offer generated · source: ${res.source} · −${res.offer.discountPct}% on ${res.offer.itemName}`);
       if (res.source !== "ai") {
         // Non-AI source = some kind of fallback — surface it for diagnosis.
@@ -424,6 +425,11 @@ function Merchant() {
           merchant: next.nearbyMerchant?.name,
           source: res.source,
         });
+        pushFailure(
+          "offer-generation",
+          `AI fallback used (source: ${res.source}). Showing deterministic offer.`,
+          () => generateForContext(next)
+        );
       }
     } catch (e: any) {
       const msg = e?.message ?? "unknown error";
@@ -432,6 +438,7 @@ function Merchant() {
         error: msg, city: next.city,
       });
       toast.error("Couldn't generate offer", { description: msg });
+      pushFailure("offer-generation", msg, () => generateForContext(next));
     } finally {
       setOfferLoading(false);
     }
