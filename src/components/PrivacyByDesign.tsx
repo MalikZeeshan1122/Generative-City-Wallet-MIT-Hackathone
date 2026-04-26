@@ -8,6 +8,11 @@ import {
   subscribeStorage,
   type ConsentKey,
   type ConsentState,
+  getRequestStatus,
+  DEFAULT_REQUEST_STATUS,
+  type RequestKey,
+  type RequestPhase,
+  type RequestStatus,
 } from "@/lib/wallet-storage";
 
 /**
@@ -23,11 +28,14 @@ import {
 export function PrivacyByDesign() {
   // SSR-safe: start from defaults, hydrate on mount.
   const [consent, setConsentState] = useState<ConsentState>(DEFAULT_CONSENT);
+  const [requestStatus, setRequestStatusState] = useState<RequestStatus>(DEFAULT_REQUEST_STATUS);
 
   useEffect(() => {
     setConsentState(getConsent());
+    setRequestStatusState(getRequestStatus());
     return subscribeStorage(() => {
       setConsentState(getConsent());
+      setRequestStatusState(getRequestStatus());
     });
   }, []);
 
@@ -166,7 +174,11 @@ export function PrivacyByDesign() {
               checked={consent.location}
               onToggle={() => toggle("location")}
               title="Approximate location"
-              hint="Off → no nearby-merchant lookup, no city resolution. Live offers pause."
+              hint="Off → no nearby-merchant lookup. A generic city-wide pool is used instead."
+              requests={[
+                { key: "geocoding", label: "Reverse geocoding", phase: requestStatus.geocoding },
+                { key: "overpass", label: "Overpass nearby", phase: requestStatus.overpass },
+              ]}
             />
             <ConsentRow
               k="movement"
@@ -174,6 +186,9 @@ export function PrivacyByDesign() {
               onToggle={() => toggle("movement")}
               title="Movement signals"
               hint="Off → on-device intent classifier paused, distance signal dropped from the trail."
+              requests={[
+                { key: "intent", label: "Intent classifier", phase: requestStatus.intent },
+              ]}
             />
             <ConsentRow
               k="weather"
@@ -181,6 +196,9 @@ export function PrivacyByDesign() {
               onToggle={() => toggle("weather")}
               title="Local weather context"
               hint="Off → no Open-Meteo call, weather signal removed from the trail."
+              requests={[
+                { key: "weather", label: "Open-Meteo", phase: requestStatus.weather },
+              ]}
             />
             <ConsentRow
               k="telemetry"
@@ -188,6 +206,7 @@ export function PrivacyByDesign() {
               onToggle={() => toggle("telemetry")}
               title="Anonymous performance telemetry"
               hint="Aggregate accept/redeem counts only. Off by default, no impact on offers."
+              requests={[]}
             />
           </div>
           <p className="mt-4 text-[11px] text-muted-foreground">
