@@ -1,0 +1,28 @@
+{
+  "name": "City Wallet",
+  "short_name": "City Wallet",
+  "description": "Hyperpersonalized local offers from live context — weather, time, location and merchant signals.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0b14",
+  "theme_color": "#3b82f6",
+  "categories": ["finance", "lifestyle", "shopping"],
+  "icons": [
+    { "src": "/icons/icon-72.png",  "sizes": "72x72",  "type": "image/png" },
+    { "src": "/icons/icon-96.png",  "sizes": "96x96",  "type": "image/png" },
+    { "src": "/icons/icon-120.png", "sizes": "120x120","type": "image/png" },
+    { "src": "/icons/icon-152.png", "sizes": "152x152","type": "image/png" },
+    { "src": "/icons/icon-167.png", "sizes": "167x167","type": "image/png" },
+    { "src": "/icons/icon-180.png", "sizes": "180x180","type": "image/png" },
+    { "src": "/icons/icon-192.png", "sizes": "192x192","type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512","type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-192.png", "sizes": "192x192","type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512","type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Merchant view", "url": "/merchant", "description": "Set rules and see live AI-generated offers." },
+    { "name": "Live demo",     "url": "/demo",     "description": "Walk through the full context loop." }
+  ]
+}
