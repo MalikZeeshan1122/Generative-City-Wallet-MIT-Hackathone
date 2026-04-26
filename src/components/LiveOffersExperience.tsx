@@ -5,6 +5,7 @@ import { fetchLiveContext } from "@/server/live-context";
 import { generateOffer } from "@/server/generate-offer";
 import { DEFAULT_MERCHANT_RULE, type CityContext, type GeneratedOffer, type NearbyMerchant } from "@/lib/context-types";
 import { WorldMapPicker } from "@/components/WorldMapPicker";
+import { acceptOffer, dismissOffer, recordOffer, type OfferSignal } from "@/server/offers";
 import {
   addToHistory,
   addToWallet,
@@ -22,6 +23,9 @@ type LiveOffer = {
   offer: GeneratedOffer;
   source: string;
   generatedAt: number;
+  token?: string;
+  signals?: OfferSignal[];
+  txnsPerHour?: number;
 };
 
 type Status =
