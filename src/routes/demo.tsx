@@ -743,6 +743,13 @@ function Demo() {
                         {debugCopied ? "Copied ✓" : "Copy debug info"}
                       </button>
                       <button
+                        onClick={shareDebugInfo}
+                        className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
+                        title="Share a prefilled message with the debug info and a /demo URL for the current city"
+                      >
+                        {debugShared ? "Shared ✓" : "Share debug info"}
+                      </button>
+                      <button
                         onClick={() => setShowBlockedPanel(false)}
                         className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-secondary"
                       >
