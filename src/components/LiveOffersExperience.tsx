@@ -624,6 +624,19 @@ export function LiveOffersExperience() {
 
         {/* Inline feed of offer cards */}
         <div className="mt-8">
+          {status.kind === "recomputing" && (
+            <div
+              className="mb-4 flex items-center gap-3 rounded-xl border border-brand/30 bg-brand-soft px-4 py-3 text-sm text-brand shadow-card"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="relative inline-flex h-3 w-3">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-60" />
+                <span className="relative inline-flex h-3 w-3 rounded-full bg-brand" />
+              </span>
+              <span className="font-medium">{status.reason}</span>
+            </div>
+          )}
           {visibleOffers.length === 0 && status.kind === "generating" && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: status.total }).map((_, i) => (
