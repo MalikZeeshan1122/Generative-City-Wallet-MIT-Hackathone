@@ -2,6 +2,7 @@ import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
 import jsPDF from "jspdf";
+import { toast } from "sonner";
 import {
   STUTTGART_DEFAULT,
   type CityContext,
@@ -111,6 +112,7 @@ function formatWalkTime(m: number): string {
 /* ===== localStorage persistence ===== */
 const PREFS_KEY = "city-wallet:merchant-prefs:v1";
 const ANALYTICS_KEY = "city-wallet:merchant-analytics:v1";
+const PDF_PREFS_KEY = "city-wallet:merchant-pdf-prefs:v1";
 
 type StoredPrefs = {
   radius?: number;
@@ -148,6 +150,35 @@ function loadAnalytics(): Analytics {
 function saveAnalytics(a: Analytics) {
   if (typeof window === "undefined") return;
   try { window.localStorage.setItem(ANALYTICS_KEY, JSON.stringify(a)); } catch { /* ignore */ }
+}
+
+/* ===== PDF export prefs ===== */
+type PdfPrefs = {
+  includeRules: boolean;
+  includeContext: boolean;
+  includeActions: boolean;
+  includeWhyNow: boolean;
+};
+const DEFAULT_PDF_PREFS: PdfPrefs = {
+  includeRules: true,
+  includeContext: true,
+  includeActions: true,
+  includeWhyNow: true,
+};
+function loadPdfPrefs(): PdfPrefs {
+  if (typeof window === "undefined") return DEFAULT_PDF_PREFS;
+  try {
+    const raw = window.localStorage.getItem(PDF_PREFS_KEY);
+    if (!raw) return DEFAULT_PDF_PREFS;
+    const p = JSON.parse(raw) as Partial<PdfPrefs>;
+    return { ...DEFAULT_PDF_PREFS, ...p };
+  } catch {
+    return DEFAULT_PDF_PREFS;
+  }
+}
+function savePdfPrefs(p: PdfPrefs) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(PDF_PREFS_KEY, JSON.stringify(p)); } catch { /* ignore */ }
 }
 
 function Merchant() {
@@ -196,6 +227,11 @@ function Merchant() {
   const [offerLoading, setOfferLoading] = useState(false);
   const [analytics, setAnalytics] = useState<Analytics>(persistedAnalytics);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const persistedPdfPrefs = useMemo(loadPdfPrefs, []);
+  const [pdfPrefs, setPdfPrefs] = useState<PdfPrefs>(persistedPdfPrefs);
+
+  // Persist PDF prefs whenever they change
+  useEffect(() => { savePdfPrefs(pdfPrefs); }, [pdfPrefs]);
 
   // Activity log
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -269,6 +305,33 @@ function Merchant() {
 
   // Persist analytics whenever they change
   useEffect(() => { saveAnalytics(analytics); }, [analytics]);
+
+  /* Refresh displayed walking distance / walk time whenever radius,
+     privacy mode, or the selected merchant changes. We re-resolve the
+     selection from the current merchants list and re-sync ctx.nearbyMerchant
+     so the UI badges (distance + walk-time) update immediately. */
+  useEffect(() => {
+    if (!selectedMerchantId) return;
+    const m = merchants.find((x) => x.id === selectedMerchantId);
+    if (!m) return;
+    setCtx((prev) => {
+      const same =
+        prev.nearbyMerchant.name === m.name &&
+        prev.nearbyMerchant.distanceM === m.distanceM &&
+        prev.nearbyMerchant.transactionDensity === m.transactionDensity;
+      if (same) return prev;
+      return {
+        ...prev,
+        nearbyMerchant: {
+          name: m.name,
+          category: m.category,
+          distanceM: m.distanceM,
+          transactionDensity: m.transactionDensity,
+          inventoryNote: prev.nearbyMerchant.inventoryNote,
+        },
+      };
+    });
+  }, [radius, privacyMode, selectedMerchantId, merchants]);
 
   /* ===== Analytics helpers ===== */
   function bumpAnalytics(merchantKey: string, name: string, category: string, kind: "regenerated" | "accepted" | "dismissed") {
@@ -483,17 +546,31 @@ function Merchant() {
   }
 
   /* ===== PDF export of the current offer ===== */
-  function exportOfferPdf() {
+  async function exportOfferPdf() {
     if (!offer) {
       log("warn", "No offer available to export yet.");
+      toast.warning("No offer available", { description: "Generate an offer first, then export." });
       return;
     }
+    if (exportingPdf) return;
     setExportingPdf(true);
+    const toastId = toast.loading("Generating receipt PDF…");
+    // Yield to let the UI paint the disabled/spinner state before the heavy synchronous jsPDF work.
+    await new Promise((r) => setTimeout(r, 30));
     try {
       const doc = new jsPDF({ unit: "pt", format: "a4" });
       const pageW = doc.internal.pageSize.getWidth();
+      const pageH = doc.internal.pageSize.getHeight();
       const margin = 48;
       let y = margin;
+
+      // helper: paginate when y nears the bottom
+      const ensureSpace = (needed: number) => {
+        if (y + needed > pageH - 60) {
+          doc.addPage();
+          y = margin;
+        }
+      };
 
       // Header bar
       doc.setFillColor(63, 81, 181); // indigo-ish
@@ -560,87 +637,141 @@ function Merchant() {
       y += 26;
 
       // Why now
-      doc.setFillColor(245, 246, 250);
-      const reasonLines = doc.splitTextToSize(offer.reason, pageW - margin * 2 - 20);
-      const reasonH = reasonLines.length * 14 + 26;
-      doc.roundedRect(margin, y, pageW - margin * 2, reasonH, 6, 6, "F");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9);
-      doc.setTextColor(63, 81, 181);
-      doc.text("WHY NOW", margin + 12, y + 16);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(60, 60, 70);
-      doc.text(reasonLines, margin + 12, y + 32);
-      y += reasonH + 24;
+      if (pdfPrefs.includeWhyNow) {
+        const reasonLines = doc.splitTextToSize(offer.reason, pageW - margin * 2 - 20);
+        const reasonH = reasonLines.length * 14 + 26;
+        ensureSpace(reasonH + 24);
+        doc.setFillColor(245, 246, 250);
+        doc.roundedRect(margin, y, pageW - margin * 2, reasonH, 6, 6, "F");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(9);
+        doc.setTextColor(63, 81, 181);
+        doc.text("WHY NOW", margin + 12, y + 16);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(10);
+        doc.setTextColor(60, 60, 70);
+        doc.text(reasonLines, margin + 12, y + 32);
+        y += reasonH + 24;
+      }
 
       // Context summary
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(12);
-      doc.setTextColor(20, 20, 30);
-      doc.text("Context summary", margin, y);
-      y += 16;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(60, 60, 70);
-      const ctxRows: [string, string][] = [
-        ["City", ctx.city],
-        ["Neighborhood", ctx.locality ?? "—"],
-        ["Weather", `${ctx.tempC}°C · ${ctx.condition}`],
-        ["When", `${ctx.weekday} ${String(ctx.hour).padStart(2, "0")}:00`],
-        ["User intent", ctx.userIntent],
-        ["Transaction density", `${Math.round(ctx.nearbyMerchant.transactionDensity * 100)}%`],
-        ["Walking distance", `${formatDistance(ctx.nearbyMerchant.distanceM)} (${formatWalkTime(ctx.nearbyMerchant.distanceM)})`],
-        ["Privacy mode", privacyMode ? "On (coords discarded)" : "Off"],
-        ["Offer source", offerSource || "n/a"],
-      ];
-      for (const [k, v] of ctxRows) {
+      if (pdfPrefs.includeContext) {
+        ensureSpace(180);
         doc.setFont("helvetica", "bold");
-        doc.text(k, margin, y);
+        doc.setFontSize(12);
+        doc.setTextColor(20, 20, 30);
+        doc.text("Context summary", margin, y);
+        y += 16;
         doc.setFont("helvetica", "normal");
-        doc.text(String(v), margin + 140, y);
-        y += 14;
+        doc.setFontSize(10);
+        doc.setTextColor(60, 60, 70);
+        const ctxRows: [string, string][] = [
+          ["City", ctx.city],
+          ["Neighborhood", ctx.locality ?? "—"],
+          ["Weather", `${ctx.tempC}°C · ${ctx.condition}`],
+          ["When", `${ctx.weekday} ${String(ctx.hour).padStart(2, "0")}:00`],
+          ["User intent", ctx.userIntent],
+          ["Transaction density", `${Math.round(ctx.nearbyMerchant.transactionDensity * 100)}%`],
+          ["Walking distance", `${formatDistance(ctx.nearbyMerchant.distanceM)} (${formatWalkTime(ctx.nearbyMerchant.distanceM)})`],
+          ["Privacy mode", privacyMode ? "On (coords discarded)" : "Off"],
+          ["Offer source", offerSource || "n/a"],
+        ];
+        for (const [k, v] of ctxRows) {
+          ensureSpace(16);
+          doc.setFont("helvetica", "bold");
+          doc.text(k, margin, y);
+          doc.setFont("helvetica", "normal");
+          doc.text(String(v), margin + 140, y);
+          y += 14;
+        }
+        y += 12;
       }
-      y += 12;
 
       // Merchant rules
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(12);
-      doc.setTextColor(20, 20, 30);
-      doc.text("Merchant rules applied", margin, y);
-      y += 16;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(60, 60, 70);
-      const ruleRows: [string, string][] = [
-        ["Goal", goal],
-        ["Max discount", `${maxDiscount}%`],
-        ["Item hint", item || "—"],
-        ["Tone hint", tone],
-      ];
-      for (const [k, v] of ruleRows) {
+      if (pdfPrefs.includeRules) {
+        ensureSpace(110);
         doc.setFont("helvetica", "bold");
-        doc.text(k, margin, y);
+        doc.setFontSize(12);
+        doc.setTextColor(20, 20, 30);
+        doc.text("Merchant rules applied", margin, y);
+        y += 16;
         doc.setFont("helvetica", "normal");
-        doc.text(String(v), margin + 140, y);
-        y += 14;
+        doc.setFontSize(10);
+        doc.setTextColor(60, 60, 70);
+        const ruleRows: [string, string][] = [
+          ["Goal", goal],
+          ["Max discount", `${maxDiscount}%`],
+          ["Item hint", item || "—"],
+          ["Tone hint", tone],
+        ];
+        for (const [k, v] of ruleRows) {
+          ensureSpace(16);
+          doc.setFont("helvetica", "bold");
+          doc.text(k, margin, y);
+          doc.setFont("helvetica", "normal");
+          doc.text(String(v), margin + 140, y);
+          y += 14;
+        }
+        y += 12;
+      }
+
+      // Your actions (per-merchant analytics for the selected merchant)
+      if (pdfPrefs.includeActions) {
+        ensureSpace(140);
+        const stat = analytics[currentMerchantKey()];
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(12);
+        doc.setTextColor(20, 20, 30);
+        doc.text("Your actions", margin, y);
+        y += 16;
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(10);
+        doc.setTextColor(60, 60, 70);
+        if (!stat) {
+          doc.text("No actions recorded yet for this merchant on this device.", margin, y);
+          y += 16;
+        } else {
+          const decided = stat.accepted + stat.dismissed;
+          const rate = decided > 0 ? Math.round((stat.accepted / decided) * 100) : 0;
+          const actionRows: [string, string][] = [
+            ["Regenerated", String(stat.regenerated)],
+            ["Accepted", String(stat.accepted)],
+            ["Dismissed", String(stat.dismissed)],
+            ["Decisions", String(decided)],
+            ["Accept rate", decided > 0 ? `${rate}%` : "n/a"],
+          ];
+          for (const [k, v] of actionRows) {
+            ensureSpace(16);
+            doc.setFont("helvetica", "bold");
+            doc.text(k, margin, y);
+            doc.setFont("helvetica", "normal");
+            doc.text(String(v), margin + 140, y);
+            y += 14;
+          }
+        }
       }
 
       // Footer
-      doc.setFontSize(8);
-      doc.setTextColor(140, 140, 150);
-      doc.text(
-        "City Wallet · MIT Hackathon · Powered by DSV-Gruppe (Deutscher Sparkassenverlag)",
-        pageW / 2,
-        doc.internal.pageSize.getHeight() - 24,
-        { align: "center" }
-      );
+      const totalPages = doc.getNumberOfPages();
+      for (let p = 1; p <= totalPages; p++) {
+        doc.setPage(p);
+        doc.setFontSize(8);
+        doc.setTextColor(140, 140, 150);
+        doc.text(
+          "City Wallet · MIT Hackathon · Powered by DSV-Gruppe (Deutscher Sparkassenverlag)",
+          pageW / 2,
+          pageH - 24,
+          { align: "center" }
+        );
+      }
 
       const slug = ctx.nearbyMerchant.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "");
       doc.save(`city-wallet-offer-${slug || "receipt"}.pdf`);
       log("ok", "Offer receipt exported as PDF.");
+      toast.success("Receipt download started", { id: toastId, description: `city-wallet-offer-${slug || "receipt"}.pdf` });
     } catch (e: any) {
       log("error", `PDF export failed: ${e?.message ?? "unknown error"}`);
+      toast.error("PDF export failed", { id: toastId, description: e?.message ?? "Unknown error" });
     } finally {
       setExportingPdf(false);
     }
@@ -842,10 +973,47 @@ function Merchant() {
                     <button
                       onClick={exportOfferPdf}
                       disabled={exportingPdf}
-                      className="ml-auto rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated disabled:opacity-60"
+                      aria-busy={exportingPdf}
+                      className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {exportingPdf ? "Exporting…" : "⬇ Export receipt PDF"}
+                      {exportingPdf ? (
+                        <>
+                          <span
+                            className="h-3 w-3 animate-spin rounded-full border-2 border-brand-foreground/40 border-t-brand-foreground"
+                            aria-hidden="true"
+                          />
+                          <span>Generating PDF…</span>
+                        </>
+                      ) : (
+                        <>⬇ Export receipt PDF</>
+                      )}
                     </button>
+                  </div>
+                  {/* PDF export preferences (persisted) */}
+                  <div className="mt-3 rounded-md border border-dashed border-border bg-secondary/30 px-3 py-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">PDF receipt sections</p>
+                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5 text-[11px]">
+                      <PdfToggle
+                        label="Why now"
+                        checked={pdfPrefs.includeWhyNow}
+                        onChange={(v) => setPdfPrefs({ ...pdfPrefs, includeWhyNow: v })}
+                      />
+                      <PdfToggle
+                        label="Context summary"
+                        checked={pdfPrefs.includeContext}
+                        onChange={(v) => setPdfPrefs({ ...pdfPrefs, includeContext: v })}
+                      />
+                      <PdfToggle
+                        label="Merchant rules"
+                        checked={pdfPrefs.includeRules}
+                        onChange={(v) => setPdfPrefs({ ...pdfPrefs, includeRules: v })}
+                      />
+                      <PdfToggle
+                        label="Your actions"
+                        checked={pdfPrefs.includeActions}
+                        onChange={(v) => setPdfPrefs({ ...pdfPrefs, includeActions: v })}
+                      />
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -1009,7 +1177,11 @@ function Merchant() {
             </div>
 
             {/* ACTIONS ANALYTICS PANEL */}
-            <ActionsAnalyticsPanel analytics={analytics} onClear={clearAnalytics} />
+            <ActionsAnalyticsPanel
+              analytics={analytics}
+              onClear={clearAnalytics}
+              selectedKey={currentMerchantKey()}
+            />
 
             <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
               <div className="flex items-baseline justify-between">
@@ -1155,7 +1327,15 @@ function Pill({ label, value }: { label: string; value: string }) {
 
 /* === Actions analytics panel === */
 
-function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; onClear: () => void }) {
+function ActionsAnalyticsPanel({
+  analytics,
+  onClear,
+  selectedKey,
+}: {
+  analytics: Analytics;
+  onClear: () => void;
+  selectedKey: string;
+}) {
   const rows = Object.entries(analytics)
     .map(([id, s]) => {
       const shown = s.regenerated + s.accepted + s.dismissed;
@@ -1163,7 +1343,12 @@ function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; o
       const acceptRate = decided > 0 ? s.accepted / decided : 0;
       return { id, ...s, shown, decided, acceptRate };
     })
-    .sort((a, b) => b.shown - a.shown);
+    .sort((a, b) => {
+      // Pin selected merchant to top, then sort by total shown
+      if (a.id === selectedKey && b.id !== selectedKey) return -1;
+      if (b.id === selectedKey && a.id !== selectedKey) return 1;
+      return b.shown - a.shown;
+    });
 
   const totals = rows.reduce(
     (acc, r) => ({
@@ -1203,12 +1388,16 @@ function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; o
             <MiniStat label="Regenerated" value={String(totals.regenerated)} />
             <MiniStat label="Accepted" value={String(totals.accepted)} tone="success" />
             <MiniStat label="Dismissed" value={String(totals.dismissed)} tone="muted" />
-            <MiniStat label="Overall accept rate" value={`${Math.round(overallRate * 100)}%`} tone="brand" />
+            <MiniStat
+              label={`Overall accept rate (${totalDecided} ${totalDecided === 1 ? "decision" : "decisions"})`}
+              value={totalDecided > 0 ? `${Math.round(overallRate * 100)}%` : "—"}
+              tone="brand"
+            />
           </div>
 
-          <div className="mt-5 overflow-hidden rounded-lg border border-border">
+          <div className="mt-5 max-h-80 overflow-auto rounded-lg border border-border">
             <table className="w-full text-sm">
-              <thead className="bg-secondary/40 text-[10px] uppercase tracking-widest text-muted-foreground">
+              <thead className="sticky top-0 z-10 bg-secondary/80 text-[10px] uppercase tracking-widest text-muted-foreground backdrop-blur">
                 <tr>
                   <th className="px-3 py-2 text-left font-medium">Merchant</th>
                   <th className="px-3 py-2 text-right font-medium">Regen</th>
@@ -1219,9 +1408,16 @@ function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; o
               </thead>
               <tbody className="divide-y divide-border">
                 {rows.map((r) => (
-                  <tr key={r.id}>
+                  <tr key={r.id} className={r.id === selectedKey ? "bg-brand-soft/30" : ""}>
                     <td className="px-3 py-2">
-                      <p className="font-medium">{r.name}</p>
+                      <p className="font-medium">
+                        {r.name}
+                        {r.id === selectedKey && (
+                          <span className="ml-2 rounded-full bg-brand/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-widest text-brand">
+                            selected
+                          </span>
+                        )}
+                      </p>
                       <p className="text-[11px] text-muted-foreground capitalize">{r.category}</p>
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums">{r.regenerated}</td>
@@ -1249,6 +1445,9 @@ function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; o
               </tbody>
             </table>
           </div>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            Showing all {rows.length} {rows.length === 1 ? "merchant" : "merchants"} · scroll to see more.
+          </p>
         </>
       )}
     </div>
@@ -1504,6 +1703,28 @@ function Detected({ label, value }: { label: string; value: string }) {
       <p className="text-[10px] uppercase tracking-widest text-muted-foreground">{label}</p>
       <p className="mt-1 truncate text-sm font-medium">{value}</p>
     </div>
+  );
+}
+
+function PdfToggle({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (v: boolean) => void;
+}) {
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-1.5">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-3.5 w-3.5 accent-[oklch(0.55_0.22_262)]"
+      />
+      <span>{label}</span>
+    </label>
   );
 }
 
