@@ -114,6 +114,47 @@ function getIframePermissionsReason(): string | null {
   return "This page is running inside an <iframe>. Browsers (and Permissions-Policy) often block geolocation in framed contexts unless the parent page explicitly allows it.";
 }
 
+function buildGeoDebugInfo(extra: { locError?: string; iframeReason?: string | null }): string {
+  const lines: string[] = [];
+  const now = new Date().toISOString();
+  lines.push(`# City Wallet — Geolocation debug (${now})`);
+  if (typeof window !== "undefined") {
+    lines.push(`URL: ${window.location.href}`);
+  }
+  if (typeof navigator !== "undefined") {
+    lines.push(`UserAgent: ${navigator.userAgent}`);
+    lines.push(`Language: ${navigator.language}`);
+    lines.push(`Online: ${navigator.onLine}`);
+    lines.push(`geolocation API present: ${!!navigator.geolocation}`);
+  }
+  let inIframe = false;
+  try { inIframe = window.self !== window.top; } catch { inIframe = true; }
+  lines.push(`In iframe: ${inIframe}`);
+  try {
+    const frame = (typeof window !== "undefined" ? window.frameElement : null) as HTMLIFrameElement | null;
+    if (frame) {
+      lines.push(`Frame allow attr: ${frame.getAttribute("allow") ?? "(none)"}`);
+      lines.push(`Frame sandbox attr: ${frame.getAttribute("sandbox") ?? "(none)"}`);
+    } else {
+      lines.push(`Frame element: not accessible (cross-origin or not framed)`);
+    }
+  } catch (e) {
+    lines.push(`Frame element: inaccessible (${e instanceof Error ? e.message : String(e)})`);
+  }
+  if (typeof document !== "undefined" && (document as any).featurePolicy?.allowsFeature) {
+    try {
+      lines.push(`featurePolicy.allowsFeature("geolocation"): ${(document as any).featurePolicy.allowsFeature("geolocation")}`);
+    } catch {}
+  }
+  if (typeof navigator !== "undefined" && (navigator as any).permissions?.query) {
+    // can't await synchronously; note it separately
+    lines.push(`navigator.permissions: available (state queried separately)`);
+  }
+  if (extra.iframeReason) lines.push(`Detected reason: ${extra.iframeReason}`);
+  if (extra.locError) lines.push(`Last error: ${extra.locError}`);
+  return lines.join("\n");
+}
+
 function Demo() {
   const [ctx, setCtx] = useState<CityContext>(STUTTGART_DEFAULT);
   const [rule] = useState<MerchantRule>(DEFAULT_MERCHANT_RULE);
