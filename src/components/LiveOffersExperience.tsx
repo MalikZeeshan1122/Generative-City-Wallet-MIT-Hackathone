@@ -179,12 +179,45 @@ export function LiveOffersExperience() {
           });
           if (runId !== cancelRef.current) return;
 
+          // Compose the signal trail that justifies "why this offer right now"
+          const signals = composeSignalsClient({
+            merchant: m,
+            context: merchantContext,
+          });
+          const txnsPerHour = live.densitySignals?.[m.id]?.txnsPerHour;
+
+          // Persist to backend so this offer can be redeemed and tracked
+          let token: string | undefined;
+          try {
+            const recorded = await recordOffer({
+              data: {
+                merchant: m,
+                context: {
+                  city: merchantContext.city,
+                  locality: merchantContext.locality,
+                  tempC: merchantContext.tempC,
+                  condition: merchantContext.condition,
+                  nearbyMerchant: { transactionDensity: m.transactionDensity },
+                },
+                signals,
+                offer: result.offer,
+                source: result.source,
+              },
+            });
+            if (recorded.token) token = recorded.token;
+          } catch (recErr) {
+            console.warn("recordOffer failed (non-fatal)", recErr);
+          }
+
           const liveOffer: LiveOffer = {
             id: `${m.id}-${Date.now()}`,
             merchant: m,
             offer: result.offer,
             source: result.source,
             generatedAt: Date.now(),
+            token,
+            signals,
+            txnsPerHour,
           };
 
           setOffers((prev) => [liveOffer, ...prev]);
@@ -292,6 +325,7 @@ export function LiveOffersExperience() {
         offer: o.offer,
         merchant: o.merchant,
         context,
+        token: o.token,
       })
     );
     toast.success(`Saved to wallet · ${o.merchant.name}`, {
@@ -301,6 +335,9 @@ export function LiveOffersExperience() {
 
   const handleClaim = useCallback((o: LiveOffer) => {
     handleSaveToWallet(o);
+    if (o.token) {
+      acceptOffer({ data: { token: o.token } }).catch((e) => console.warn("acceptOffer failed", e));
+    }
   }, [handleSaveToWallet]);
 
   const togglePrivacy = useCallback(() => {
