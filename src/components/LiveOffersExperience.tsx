@@ -1321,7 +1321,15 @@ function SourceBadge({ source }: { source: string }) {
 // Renders a chronological log of every regeneration attempt. Each entry shows
 // the exact context inputs the engine saw, whether it hit the live-context
 // cache, and which consent-gated requests were skipped.
-function DebugDrawer({ entries, onClear }: { entries: DebugEntry[]; onClear: () => void }) {
+function DebugDrawer({
+  entries,
+  geocoding,
+  onClear,
+}: {
+  entries: DebugEntry[];
+  geocoding?: LiveContextResult["geocoding"] | null;
+  onClear: () => void;
+}) {
   return (
     <div className="mt-3 rounded-xl border border-border bg-card p-4 shadow-card">
       <div className="mb-3 flex items-center justify-between">
@@ -1335,6 +1343,62 @@ function DebugDrawer({ entries, onClear }: { entries: DebugEntry[]; onClear: () 
           Clear
         </button>
       </div>
+
+      {/* Geocoding panel — exposes the raw Nominatim response fields the
+          server actually saw plus the toLatin-sanitized values so we can
+          debug "wrong city" issues without round-tripping the API. */}
+      {geocoding && (
+        <details className="mb-3 rounded-md border border-border bg-background/50 p-2.5 text-[11px]" open>
+          <summary className="cursor-pointer font-display text-[11px] font-semibold uppercase tracking-widest text-brand">
+            🛰 Geocoding (raw + sanitized)
+          </summary>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                Picked (raw from Nominatim)
+              </p>
+              <p className="mt-0.5 font-mono text-foreground">
+                city: {geocoding.picked?.city ?? "—"}
+              </p>
+              <p className="font-mono text-foreground">
+                locality: {geocoding.picked?.locality ?? "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                Sanitized (toLatin output)
+              </p>
+              <p className="mt-0.5 font-mono text-foreground">
+                city: {geocoding.sanitized?.city || "—"}
+              </p>
+              <p className="font-mono text-foreground">
+                locality: {geocoding.sanitized?.locality || "—"}
+              </p>
+            </div>
+          </div>
+          {geocoding.raw?.namedetails && Object.keys(geocoding.raw.namedetails).length > 0 && (
+            <div className="mt-2">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                namedetails
+              </p>
+              <pre className="mt-0.5 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-secondary/40 p-2 font-mono text-[10px] text-foreground">
+                {JSON.stringify(geocoding.raw.namedetails, null, 2)}
+              </pre>
+            </div>
+          )}
+          {geocoding.raw?.address && Object.keys(geocoding.raw.address).length > 0 && (
+            <div className="mt-2">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                address
+              </p>
+              <pre className="mt-0.5 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-secondary/40 p-2 font-mono text-[10px] text-foreground">
+                {JSON.stringify(geocoding.raw.address, null, 2)}
+              </pre>
+            </div>
+          )}
+        </details>
+      )}
+
       {entries.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           No regeneration attempts yet. Toggle a consent switch or pick a city to see live entries.
