@@ -78,7 +78,15 @@ MERCHANT RULE:
 Generate the perfect offer for this exact moment.`;
 
     try {
-      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      // Bound the upstream AI call so the server function never gets stuck
+      // for the full 30 s platform limit. The client also runs a 10 s
+      // countdown — both must agree on the deadline.
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10_000);
+      let res: Response;
+      try {
+        res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+        signal: ctrl.signal,
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
@@ -123,6 +131,9 @@ Generate the perfect offer for this exact moment.`;
           tool_choice: { type: "function", function: { name: "emit_offer" } },
         }),
       });
+      } finally {
+        clearTimeout(timer);
+      }
 
       if (!res.ok) {
         const body = await res.text().catch(() => "");
@@ -149,6 +160,13 @@ Generate the perfect offer for this exact moment.`;
       parsed.priceAfter = +(parsed.priceBefore * (1 - parsed.discountPct / 100)).toFixed(2);
       return { offer: parsed, source: "ai" as const };
     } catch (e) {
+      const isAbort = e instanceof Error && (e.name === "AbortError" || e.message?.includes("aborted"));
+      if (isAbort) {
+        await logServerEvent("warn", "AI gateway timed out after 10s — using fallback", {
+          city: context.city,
+        });
+        return { offer: FALLBACK(context, rule), source: "timeout" as const };
+      }
       console.error("generateOffer error", e);
       await logServerEvent("error", "generateOffer threw", {
         error: e instanceof Error ? e.message : String(e),
