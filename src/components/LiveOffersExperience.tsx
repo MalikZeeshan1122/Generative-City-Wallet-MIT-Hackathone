@@ -148,11 +148,136 @@ export function LiveOffersExperience() {
     [offers, dismissed]
   );
 
+  // Helper that generates a single offer for a merchant. Tracks the per-merchant
+  // genStates entry so the UI can show a 10s countdown + retry button. Reused
+  // by both the bulk run and the retry button.
+  const generateForMerchant = useCallback(
+    async (
+      m: NearbyMerchant,
+      ctx: CityContext,
+      densitySignals: Record<string, { txnsPerHour: number; baseline: number }>,
+      consent: ReturnType<typeof getConsent> | undefined,
+      runId: number
+    ): Promise<LiveOffer | null> => {
+      const startedAt = Date.now();
+      setGenStates((s) => ({
+        ...s,
+        [m.id]: { kind: "running", startedAt, merchantId: m.id, merchantName: m.name },
+      }));
+      const merchantContext: CityContext = {
+        ...ctx,
+        nearbyMerchant: {
+          name: m.name,
+          category: m.category,
+          distanceM: m.distanceM,
+          transactionDensity: m.transactionDensity,
+          inventoryNote: ctx.nearbyMerchant.inventoryNote,
+        },
+      };
+      const rule = {
+        ...DEFAULT_MERCHANT_RULE,
+        goal: m.transactionDensity < 0.35 ? "Fill quiet moment" : "Boost average ticket",
+        itemHint:
+          m.category === "café" ? "warm drinks"
+          : m.category === "bakery" ? "fresh pastries"
+          : m.category === "ice cream" ? "ice cream"
+          : m.category === "bar" || m.category === "pub" ? "house special"
+          : "signature item",
+      };
+      try {
+        const result = await generateOffer({ data: { context: merchantContext, rule } });
+        if (runId !== cancelRef.current) return null;
+        const durationMs = Date.now() - startedAt;
+        setGenStates((s) => ({
+          ...s,
+          [m.id]: { kind: "done", merchantId: m.id, source: result.source, durationMs },
+        }));
+        // Drop this merchant from the failed list if it had been there.
+        setFailedMerchants((list) => list.filter((x) => x.id !== m.id));
+
+        const signals = composeSignalsClient({ merchant: m, context: merchantContext, consent });
+        const txnsPerHour = densitySignals?.[m.id]?.txnsPerHour;
+
+        let token: string | undefined;
+        try {
+          const recorded = await recordOffer({
+            data: {
+              merchant: m,
+              context: {
+                city: merchantContext.city,
+                locality: merchantContext.locality,
+                tempC: merchantContext.tempC,
+                condition: merchantContext.condition,
+                nearbyMerchant: { transactionDensity: m.transactionDensity },
+              },
+              signals,
+              offer: result.offer,
+              source: result.source,
+            },
+          });
+          if (recorded.token) token = recorded.token;
+        } catch (recErr) {
+          console.warn("recordOffer failed (non-fatal)", recErr);
+        }
+
+        const liveOffer: LiveOffer = {
+          id: `${m.id}-${Date.now()}`,
+          merchant: m,
+          offer: result.offer,
+          source: result.source,
+          generatedAt: Date.now(),
+          token,
+          signals,
+          txnsPerHour,
+        };
+
+        addToHistory(
+          toStoredOffer({
+            id: liveOffer.id,
+            offer: result.offer,
+            merchant: m,
+            context: merchantContext,
+          })
+        );
+
+        pushDebug({
+          kind: "generate",
+          summary: `${m.name} → ${result.source} (${durationMs}ms)`,
+          inputs: summarizeContextInputs(merchantContext),
+          source: result.source,
+          durationMs,
+        });
+
+        return liveOffer;
+      } catch (e) {
+        const reason = e instanceof Error ? e.message : "Generation failed";
+        setGenStates((s) => ({
+          ...s,
+          [m.id]: { kind: "failed", merchantId: m.id, merchantName: m.name, reason, canRetry: true },
+        }));
+        setFailedMerchants((list) =>
+          list.some((x) => x.id === m.id) ? list : [...list, m]
+        );
+        pushDebug({
+          kind: "generate",
+          summary: `${m.name} → ERROR: ${reason}`,
+          inputs: summarizeContextInputs(merchantContext),
+          source: "client-error",
+          durationMs: Date.now() - startedAt,
+        });
+        return null;
+      }
+    },
+    []
+  );
+
   const runWithCoords = useCallback(async (lat: number, lon: number, label?: string) => {
     const runId = ++cancelRef.current;
     setOffers([]);
     setDismissed(new Set());
     setContext(null);
+    setGenStates({});
+    setFailedMerchants([]);
     setStatus({ kind: "fetching-context", city: label });
     setLastCoords({ lat, lon });
     setLastRunAt(Date.now());
@@ -200,6 +325,30 @@ export function LiveOffersExperience() {
       });
 
       setContext(live.context);
+      setLastContextSnapshot(live.context);
+      setContextExpiresAt(live.expiresAt ?? null);
+      setContextCacheHit(live.cached ?? null);
+
+      // Record this regeneration attempt in the debug log: exact context
+      // inputs used, cache hit/miss, consent + per-request skips.
+      pushDebug({
+        kind: "context",
+        summary: live.cached
+          ? `Live context (cache hit, ${Math.round((live.cacheAgeMs ?? 0) / 1000)}s old)`
+          : `Live context (fresh fetch)`,
+        inputs: summarizeContextInputs(live.context),
+        cache: live.cached ? "hit" : "miss",
+        consent: consent
+          ? {
+              location: consent.location,
+              movement: consent.movement,
+              weather: consent.weather,
+              telemetry: consent.telemetry,
+            }
+          : undefined,
+        requestStatus: live.requestStatus,
+      });
+
       const cityName = live.context.city || label || "your city";
 
       const candidates = (live.merchants ?? []).slice(0, 3);
@@ -228,97 +377,23 @@ export function LiveOffersExperience() {
       let done = 0;
       for (const m of merchantsToUse) {
         if (runId !== cancelRef.current) return;
-        const merchantContext: CityContext = {
-          ...live.context,
-          nearbyMerchant: {
-            name: m.name,
-            category: m.category,
-            distanceM: m.distanceM,
-            transactionDensity: m.transactionDensity,
-            inventoryNote: live.context.nearbyMerchant.inventoryNote,
-          },
-        };
-
-        try {
-          const result = await generateOffer({
-            data: {
-              context: merchantContext,
-              rule: {
-                ...DEFAULT_MERCHANT_RULE,
-                goal: m.transactionDensity < 0.35 ? "Fill quiet moment" : "Boost average ticket",
-                itemHint:
-                  m.category === "café" ? "warm drinks"
-                  : m.category === "bakery" ? "fresh pastries"
-                  : m.category === "ice cream" ? "ice cream"
-                  : m.category === "bar" || m.category === "pub" ? "house special"
-                  : "signature item",
-              },
-            },
-          });
-          if (runId !== cancelRef.current) return;
-
-          // Compose the signal trail that justifies "why this offer right now"
-          const signals = composeSignalsClient({
-            merchant: m,
-            context: merchantContext,
-            consent,
-          });
-          const txnsPerHour = live.densitySignals?.[m.id]?.txnsPerHour;
-
-          // Persist to backend so this offer can be redeemed and tracked
-          let token: string | undefined;
-          try {
-            const recorded = await recordOffer({
-              data: {
-                merchant: m,
-                context: {
-                  city: merchantContext.city,
-                  locality: merchantContext.locality,
-                  tempC: merchantContext.tempC,
-                  condition: merchantContext.condition,
-                  nearbyMerchant: { transactionDensity: m.transactionDensity },
-                },
-                signals,
-                offer: result.offer,
-                source: result.source,
-              },
-            });
-            if (recorded.token) token = recorded.token;
-          } catch (recErr) {
-            console.warn("recordOffer failed (non-fatal)", recErr);
-          }
-
-          const liveOffer: LiveOffer = {
-            id: `${m.id}-${Date.now()}`,
-            merchant: m,
-            offer: result.offer,
-            source: result.source,
-            generatedAt: Date.now(),
-            token,
-            signals,
-            txnsPerHour,
-          };
-
+        const liveOffer = await generateForMerchant(
+          m,
+          live.context,
+          live.densitySignals ?? {},
+          consent,
+          runId
+        );
+        if (runId !== cancelRef.current) return;
+        if (liveOffer) {
           setOffers((prev) => [liveOffer, ...prev]);
-          // Record in history (capped, persisted)
-          addToHistory(
-            toStoredOffer({
-              id: liveOffer.id,
-              offer: result.offer,
-              merchant: m,
-              context: merchantContext,
-            })
-          );
           toast(
-            `${emojiFor(merchantContext.condition, result.offer.itemName)} ${result.offer.headline}`,
+            `${emojiFor(live.context.condition, liveOffer.offer.itemName)} ${liveOffer.offer.headline}`,
             {
-              description: `${m.name} · ${m.distanceM}m · −${result.offer.discountPct}%`,
+              description: `${m.name} · ${m.distanceM}m · −${liveOffer.offer.discountPct}%`,
               duration: 6000,
             }
           );
-        } catch (e) {
-          // skip this merchant; continue
-          console.error("generateOffer failed", e);
         }
 
         done += 1;
@@ -344,7 +419,31 @@ export function LiveOffersExperience() {
         reason: e instanceof Error ? e.message : "Could not load live context.",
       });
     }
-  }, []);
+  }, [generateForMerchant]);
+
+  // Retry only the merchants whose previous attempt failed or timed out.
+  // The button is disabled when there is nothing to retry.
+  const retryFailedGenerations = useCallback(async () => {
+    if (failedMerchants.length === 0 || !lastContextSnapshot) return;
+    const runId = cancelRef.current; // do NOT bump — keep current run alive
+    const consent = typeof window !== "undefined" ? getConsent() : undefined;
+    pushDebug({
+      kind: "retry",
+      summary: `Retrying ${failedMerchants.length} failed offer(s)`,
+    });
+    for (const m of failedMerchants.slice()) {
+      const liveOffer = await generateForMerchant(
+        m,
+        lastContextSnapshot,
+        {},
+        consent,
+        runId
+      );
+      if (liveOffer) {
+        setOffers((prev) => [liveOffer, ...prev.filter((o) => o.merchant.id !== m.id)]);
+      }
+    }
+  }, [failedMerchants, lastContextSnapshot, generateForMerchant]);
 
   const requestGeolocation = useCallback(() => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
