@@ -1,0 +1,132 @@
+import type { GeneratedOffer, NearbyMerchant, CityContext } from "@/lib/context-types";
+
+const WALLET_KEY = "citywallet:wallet:v1";
+const HISTORY_KEY = "citywallet:history:v1";
+const PRIVACY_KEY = "citywallet:privacyMode:v1";
+
+export type StoredOffer = {
+  id: string;
+  offer: GeneratedOffer;
+  merchant: { name: string; category: string; distanceM: number };
+  city?: string;
+  locality?: string;
+  condition?: CityContext["condition"];
+  tempC?: number;
+  generatedAt: number;
+  claimedAt?: number;
+};
+
+function readJson<T>(key: string, fallback: T): T {
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson<T>(key: string, value: T) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+    window.dispatchEvent(new CustomEvent("citywallet:storage", { detail: { key } }));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+// ===== Wallet (claimed offers) =====
+export function getWallet(): StoredOffer[] {
+  return readJson<StoredOffer[]>(WALLET_KEY, []);
+}
+
+export function addToWallet(entry: StoredOffer) {
+  const list = getWallet();
+  // de-duplicate by id
+  const next = [{ ...entry, claimedAt: entry.claimedAt ?? Date.now() }, ...list.filter((o) => o.id !== entry.id)].slice(0, 50);
+  writeJson(WALLET_KEY, next);
+}
+
+export function removeFromWallet(id: string) {
+  writeJson(WALLET_KEY, getWallet().filter((o) => o.id !== id));
+}
+
+export function clearWallet() {
+  writeJson(WALLET_KEY, []);
+}
+
+// ===== History (every generated offer) =====
+export function getHistory(): StoredOffer[] {
+  return readJson<StoredOffer[]>(HISTORY_KEY, []);
+}
+
+export function addToHistory(entry: StoredOffer) {
+  const list = getHistory();
+  // de-duplicate by id, cap at 30
+  const next = [entry, ...list.filter((o) => o.id !== entry.id)].slice(0, 30);
+  writeJson(HISTORY_KEY, next);
+}
+
+export function clearHistory() {
+  writeJson(HISTORY_KEY, []);
+}
+
+// ===== Privacy mode =====
+export function getPrivacyMode(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(PRIVACY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setPrivacyMode(on: boolean) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PRIVACY_KEY, on ? "1" : "0");
+    window.dispatchEvent(new CustomEvent("citywallet:storage", { detail: { key: PRIVACY_KEY } }));
+  } catch {
+    // ignore
+  }
+}
+
+// ===== Helper to convert a runtime offer into a StoredOffer =====
+export function toStoredOffer(args: {
+  id: string;
+  offer: GeneratedOffer;
+  merchant: NearbyMerchant | { name: string; category: string; distanceM: number };
+  context: CityContext | null;
+}): StoredOffer {
+  return {
+    id: args.id,
+    offer: args.offer,
+    merchant: {
+      name: args.merchant.name,
+      category: args.merchant.category,
+      distanceM: args.merchant.distanceM,
+    },
+    city: args.context?.city,
+    locality: args.context?.locality,
+    condition: args.context?.condition,
+    tempC: args.context?.tempC,
+    generatedAt: Date.now(),
+  };
+}
+
+// ===== Subscribe to changes (cross-tab + same-tab) =====
+export function subscribeStorage(cb: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if (!e.key || e.key.startsWith("citywallet:")) cb();
+  };
+  const onCustom = () => cb();
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("citywallet:storage", onCustom as EventListener);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("citywallet:storage", onCustom as EventListener);
+  };
+}
