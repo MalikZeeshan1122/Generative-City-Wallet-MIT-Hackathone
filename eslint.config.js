@@ -22,10 +22,16 @@ export default tseslint.config(
       ...reactHooks.configs.recommended.rules,
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
       "@typescript-eslint/no-unused-vars": "off",
-      // Catch references to identifiers that are not (yet) defined.
-      // typescript-eslint disables core no-undef (TS handles types), but TS
-      // permits hoisted function refs that the bundler's code-splitter can
-      // break. no-use-before-define on functions surfaces that risk.
+    },
+  },
+  {
+    // Route files are processed by TanStack's code-splitter, which extracts
+    // the route component into a separate chunk. Helpers declared *after*
+    // the route component are not in scope of the split chunk and crash at
+    // runtime with "X is not defined" — even though TS happily hoists them.
+    // Enforce define-before-use here to catch that class of bug pre-build.
+    files: ["src/routes/**/*.{ts,tsx}"],
+    rules: {
       "no-use-before-define": "off",
       "@typescript-eslint/no-use-before-define": [
         "error",
