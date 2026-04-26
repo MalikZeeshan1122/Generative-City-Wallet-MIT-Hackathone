@@ -11,9 +11,8 @@
  * Run with: bun run tests/consent-gating.test.ts
  */
 import { composeSignalsClient } from "../src/lib/compose-signals";
-import { fetchLiveContext } from "../src/server/live-context";
+import { computeLiveContext } from "../src/server/live-context";
 import type { CityContext, NearbyMerchant } from "../src/lib/context-types";
-import { runWithStartContext } from "@tanstack/start-storage-context";
 
 let passed = 0;
 let failed = 0;
@@ -200,32 +199,13 @@ async function runCase(
     geo: consent.location,
     overpass: consent.location,
   });
-  // The TanStack server-fn wrapper would issue an HTTP request when invoked
-  // from a client context. To test the handler in isolation, we call the
-  // private __executeServer entry point inside a Start AsyncLocalStorage
-  // context (which the worker runtime would normally provide).
-  const exec = (fetchLiveContext as unknown as {
-    __executeServer: (args: { data: unknown; method: string }) => Promise<any>;
-  }).__executeServer;
-  const wrapped = await runWithStartContext(
-    {
-      request: new Request("http://test"),
-      contextAfterGlobalMiddlewares: {},
-      executedRequestMiddlewares: new Set(),
-    } as any,
-    () =>
-      exec({
-        method: "POST",
-        data: {
-          lat: 48.7758,
-          lon: 9.1829,
-          radiusM: 400,
-          consent: { telemetry: false, ...consent },
-        },
-      })
-  );
-  if (wrapped?.error) throw wrapped.error;
-  const res = wrapped?.result ?? wrapped;
+  // Call the pure handler directly (no HTTP / no AsyncLocalStorage needed).
+  const res = await computeLiveContext({
+    lat: 48.7758,
+    lon: 9.1829,
+    radiusM: 400,
+    consent: { telemetry: false, ...consent },
+  });
   assertEq(urlsTouched("api.open-meteo.com"), expect.weatherCalled, `${name} → Open-Meteo called == ${expect.weatherCalled}`);
   assertEq(urlsTouched("nominatim.openstreetmap.org"), expect.geoCalled, `${name} → Nominatim called == ${expect.geoCalled}`);
   assertEq(urlsTouched("overpass-api.de"), expect.overpassCalled, `${name} → Overpass called == ${expect.overpassCalled}`);
