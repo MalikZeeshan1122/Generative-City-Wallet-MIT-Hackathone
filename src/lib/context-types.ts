@@ -2,6 +2,7 @@ export type WeatherCondition = "rain" | "cold" | "warm" | "sunny" | "snow";
 
 export interface CityContext {
   city: string;
+  locality?: string;
   tempC: number;
   condition: WeatherCondition;
   hour: number; // 0-23
@@ -15,6 +16,15 @@ export interface CityContext {
     inventoryNote?: string;
   };
   localEvent?: string;
+}
+
+export interface NearbyMerchant {
+  id: string;
+  name: string;
+  category: string;
+  distanceM: number;
+  transactionDensity: number;
+  inventoryNote?: string;
 }
 
 export interface MerchantRule {
