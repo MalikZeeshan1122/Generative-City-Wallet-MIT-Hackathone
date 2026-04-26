@@ -386,6 +386,87 @@ function Demo() {
                     ))}
                   </div>
                 </div>
+
+                <div className="mt-3">
+                  <label htmlFor="city-search" className="text-[10px] uppercase tracking-widest text-muted-foreground">
+                    Search any city or address
+                  </label>
+                  <form
+                    onSubmit={(e) => { e.preventDefault(); void searchPlaces(searchQ); }}
+                    className="mt-1.5 flex gap-1.5"
+                  >
+                    <input
+                      id="city-search"
+                      type="text"
+                      value={searchQ}
+                      onChange={(e) => setSearchQ(e.target.value)}
+                      placeholder="e.g. Paris, or 10 Downing Street"
+                      className="flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-brand"
+                      disabled={searching || locating || loading}
+                    />
+                    <button
+                      type="submit"
+                      disabled={searching || locating || loading || !searchQ.trim()}
+                      className="rounded-md border border-brand/40 bg-brand-soft/40 px-2.5 py-1.5 text-xs font-semibold text-brand hover:bg-brand-soft/60 disabled:opacity-60"
+                    >
+                      {searching ? "…" : "Search"}
+                    </button>
+                  </form>
+                  {searchError && (
+                    <p className="mt-1 text-[10px] text-destructive" role="alert">{searchError}</p>
+                  )}
+                  {searchResults.length > 0 && (
+                    <ul className="mt-1.5 max-h-40 overflow-auto rounded-md border border-border bg-background">
+                      {searchResults.map((r, i) => (
+                        <li key={i}>
+                          <button
+                            onClick={() => {
+                              setSearchResults([]);
+                              setSearchQ(r.label.split(",")[0] ?? r.label);
+                              void useCity({ label: r.label.split(",")[0] ?? r.label, lat: r.lat, lon: r.lon });
+                            }}
+                            className="block w-full truncate px-2.5 py-1.5 text-left text-xs hover:bg-secondary"
+                            title={r.label}
+                          >
+                            {r.label}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {(showBlockedPanel || (embedded && locError)) && (
+                  <div className="mt-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
+                    <p className="text-[10px] font-semibold uppercase tracking-widest text-destructive">Geolocation blocked</p>
+                    <p className="mt-1 text-xs text-foreground">{locError || "The browser refused the geolocation request."}</p>
+                    {iframeReason && (
+                      <p className="mt-2 text-[11px] text-muted-foreground"><strong>Why:</strong> {iframeReason}</p>
+                    )}
+                    <ul className="mt-2 list-disc pl-4 text-[11px] text-muted-foreground space-y-1">
+                      <li>Open the demo in a new tab — geolocation works on the standalone URL.</li>
+                      <li>Click the lock/location icon in your browser's address bar and allow this site.</li>
+                      <li>On iOS Safari: Settings → Safari → Location → Ask / Allow.</li>
+                      <li>Or skip GPS and use the city search / quick-cities buttons above.</li>
+                    </ul>
+                    <div className="mt-2 flex gap-2">
+                      <a
+                        href={typeof window !== "undefined" ? window.location.href : "/demo"}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-md border border-brand/40 bg-brand-soft/40 px-2.5 py-1 text-[11px] font-semibold text-brand hover:bg-brand-soft/60"
+                      >
+                        Open in new tab
+                      </a>
+                      <button
+                        onClick={() => setShowBlockedPanel(false)}
+                        className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-secondary"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <SignalChip icon="🌡" label="Temperature" value={`${ctx.tempC}°C`} />
@@ -469,6 +550,22 @@ function Demo() {
 
             <div className="space-y-4">
               <Panel title="Generative Offer Engine" subtitle={offer ? `Generated • ${source}` : "Awaiting context"}>
+                {genError && (
+                  <div className="mb-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3">
+                    <p className="text-[10px] font-semibold uppercase tracking-widest text-destructive">Generation failed</p>
+                    <p className="mt-1 text-xs">{genError}</p>
+                    <button
+                      onClick={retryGeneration}
+                      disabled={loading}
+                      className="mt-2 rounded-md border border-brand/40 bg-brand-soft/40 px-2.5 py-1 text-[11px] font-semibold text-brand hover:bg-brand-soft/60 disabled:opacity-60"
+                    >
+                      {loading ? `Retrying… (attempt ${retryAttempt})` : "Retry with backoff"}
+                    </button>
+                  </div>
+                )}
+                {loading && retryAttempt > 1 && !genError && (
+                  <p className="mb-2 text-[11px] text-muted-foreground">Retrying… attempt {retryAttempt} of 4</p>
+                )}
                 {offer ? (
                   <div className="space-y-3">
                     <div className="rounded-lg border border-border bg-card p-4">
@@ -482,6 +579,15 @@ function Demo() {
                         <Tag>{offer.tone}</Tag>
                         <Tag>{offer.validForMinutes} min</Tag>
                         <Tag>€{offer.priceBefore.toFixed(2)} → €{offer.priceAfter.toFixed(2)}</Tag>
+                      </div>
+                      <div className="mt-3 flex items-center gap-2">
+                        <button
+                          onClick={shareDemoLink}
+                          className="rounded-md border border-brand/40 bg-brand-soft/40 px-2.5 py-1 text-[11px] font-semibold text-brand hover:bg-brand-soft/60"
+                        >
+                          {shareCopied ? "Link copied ✓" : "Share this demo link"}
+                        </button>
+                        <span className="text-[10px] text-muted-foreground">URL includes the city coordinates</span>
                       </div>
                     </div>
                     <div className="rounded-lg border border-dashed border-border bg-secondary/40 p-3">
