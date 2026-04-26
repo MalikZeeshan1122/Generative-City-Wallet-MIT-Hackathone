@@ -451,7 +451,8 @@ export function LiveOffersExperience() {
   const isWorking =
     status.kind === "locating" ||
     status.kind === "fetching-context" ||
-    status.kind === "generating";
+    status.kind === "generating" ||
+    status.kind === "recomputing";
 
   return (
     <section className="relative overflow-hidden border-b border-border/60 bg-gradient-to-b from-background via-secondary/30 to-background">
@@ -518,6 +519,7 @@ export function LiveOffersExperience() {
               status.kind === "idle" ? "Tap the button" :
               status.kind === "locating" ? "Locating you…" :
               status.kind === "fetching-context" ? "Reading live context…" :
+              status.kind === "recomputing" ? "Recomputing offers…" :
               status.kind === "generating" ? `Generating ${status.done}/${status.total}…` :
               status.kind === "ready" ? `${offers.length} offer${offers.length === 1 ? "" : "s"} ready` :
               status.kind === "denied" ? "Location blocked" :
