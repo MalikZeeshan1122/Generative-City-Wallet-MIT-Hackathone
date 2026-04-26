@@ -665,6 +665,40 @@ function Merchant() {
           </div>
         </div>
 
+        {/* SHARE-LINK VALIDATION BANNER */}
+        {shareLinkError && (
+          <div className="mt-6 flex items-start gap-4 rounded-2xl border border-warning/40 bg-warning/10 p-4 shadow-card">
+            <span className="mt-0.5 text-lg">⚠️</span>
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-sm font-semibold text-[oklch(0.45_0.16_75)]">
+                That share-context link looks off
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {shareLinkError} Falling back to demo context — you can still use the live flow below.
+              </p>
+              {search.__invalid && (
+                <p className="mt-1 font-mono text-[10px] text-muted-foreground">
+                  received: city={JSON.stringify(search.__invalid.raw.city)} · locality={JSON.stringify(search.__invalid.raw.locality)} · privacy={JSON.stringify(search.__invalid.raw.privacy)}
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  onClick={recoverToLiveFlow}
+                  className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated"
+                >
+                  Continue with live flow
+                </button>
+                <button
+                  onClick={() => setShareLinkError("")}
+                  className="rounded-md border border-border bg-background px-3 py-1.5 text-xs"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* LIVE LOCATION + CONTEXT CARD */}
         <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_1fr]">
           <LocationCard
