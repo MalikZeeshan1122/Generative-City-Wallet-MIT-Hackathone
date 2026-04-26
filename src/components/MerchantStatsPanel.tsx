@@ -21,14 +21,19 @@ export function MerchantStatsPanel({ merchantName }: { merchantName?: string }) 
   const [activity, setActivity] = useState<Activity[]>([]);
   const [loading, setLoading] = useState(true);
   const [windowHours, setWindowHours] = useState<number>(24);
+  // Scope toggle: filtering by exact merchant name often hides activity when the
+  // homepage generates offers under a geocoded merchant name that doesn't match
+  // this dashboard's merchant. Default to "all" so redemptions are always visible.
+  const [scope, setScope] = useState<"mine" | "all">(merchantName ? "all" : "all");
+  const filterName = scope === "mine" ? merchantName : undefined;
 
   useEffect(() => {
     let alive = true;
     const refresh = async () => {
       try {
         const [s, a] = await Promise.all([
-          getMerchantStats({ data: { merchantName, sinceHours: windowHours } }),
-          getRecentActivity({ data: { merchantName, limit: 10 } }),
+          getMerchantStats({ data: { merchantName: filterName, sinceHours: windowHours } }),
+          getRecentActivity({ data: { merchantName: filterName, limit: 10 } }),
         ]);
         if (!alive) return;
         setStats(s as never);
@@ -46,7 +51,7 @@ export function MerchantStatsPanel({ merchantName }: { merchantName?: string }) 
       alive = false;
       window.clearInterval(id);
     };
-  }, [merchantName, windowHours]);
+  }, [filterName, windowHours]);
 
   const peak = useMemo(() => {
     if (!stats) return 1;
@@ -61,13 +66,35 @@ export function MerchantStatsPanel({ merchantName }: { merchantName?: string }) 
             Merchant dashboard · live
           </p>
           <h2 className="mt-1 font-display text-xl font-semibold tracking-tight">
-            {merchantName ?? "All merchants"} — last {windowHours}h
+            {scope === "mine" && merchantName ? merchantName : "All merchants"} — last {windowHours}h
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
             Aggregate accept · redeem rates and uplift, computed from real offer events.
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {merchantName && (
+            <div className="mr-1 inline-flex overflow-hidden rounded-md border border-border">
+              <button
+                onClick={() => setScope("mine")}
+                className={`px-2.5 py-1 text-[11px] font-medium transition ${
+                  scope === "mine" ? "bg-brand-soft text-brand" : "bg-background text-muted-foreground hover:bg-secondary"
+                }`}
+                title={`Only events for ${merchantName}`}
+              >
+                This merchant
+              </button>
+              <button
+                onClick={() => setScope("all")}
+                className={`border-l border-border px-2.5 py-1 text-[11px] font-medium transition ${
+                  scope === "all" ? "bg-brand-soft text-brand" : "bg-background text-muted-foreground hover:bg-secondary"
+                }`}
+                title="Events across every merchant"
+              >
+                All merchants
+              </button>
+            </div>
+          )}
           {[6, 24, 72].map((h) => (
             <button
               key={h}
