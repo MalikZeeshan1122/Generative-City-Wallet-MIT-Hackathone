@@ -690,7 +690,7 @@ function Demo() {
       <main className="mx-auto max-w-7xl px-6 py-10">
         <div className="flex flex-col gap-2">
           <p className="font-display text-xs font-semibold uppercase tracking-widest text-brand">Module 01 + 02 + 03</p>
-          <h1 className="font-display text-4xl font-semibold tracking-tight text-balance">Mia's lunch break, in real time.</h1>
+          <h1 className="font-display text-4xl font-semibold tracking-tight text-balance">Zeeshan's lunch break, in real time.</h1>
           <p className="max-w-2xl text-muted-foreground">Adjust the context on the left. The AI rewrites the offer for the new moment, and you can walk it through redemption on the right.</p>
         </div>
 
@@ -1273,7 +1273,7 @@ function DoneView({ offer, onAgain }: { offer: GeneratedOffer; onAgain: () => vo
   return (
     <div className="mt-12 flex h-full flex-col text-center animate-float-up">
       <p className="text-[10px] uppercase tracking-widest opacity-60">All done</p>
-      <p className="mt-2 font-display text-2xl font-semibold leading-tight">Enjoy, Mia ☕</p>
+      <p className="mt-2 font-display text-2xl font-semibold leading-tight">Enjoy, Zeeshan ☕</p>
 
       <div className="mt-5 rounded-2xl bg-white/10 p-4 ring-1 ring-white/20">
         <p className="text-[10px] uppercase tracking-widest opacity-60">Cashback via Payone</p>

@@ -45,9 +45,9 @@ if (process.env.SSR_DEBUG) {
 }
 
 // Key UI elements that should appear in the SSR output.
-// Note: React HTML-encodes apostrophes (&#x27;), so check for "Mia" + "lunch break".
+// Note: React HTML-encodes apostrophes (&#x27;), so check for "Zeeshan" + "lunch break".
 const expectedSnippets = [
-  "Mia",                                  // hero heading (apostrophe is encoded)
+  "Zeeshan",                                  // hero heading (apostrophe is encoded)
   "lunch break",                          // hero heading
   "Context Sensing Layer",                // left panel
   "Quick cities",                         // city picker
