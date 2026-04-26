@@ -671,7 +671,7 @@ function OfferCard({
         <span>· {merchant.distanceM}m</span>
         <span>· valid {offer.validForMinutes} min</span>
       </div>
-      <div className="mt-4 flex items-center justify-between gap-3">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="text-sm">
           <span className="font-display text-base font-semibold text-foreground">€{offer.priceAfter.toFixed(2)}</span>
           <span className="ml-2 text-xs text-muted-foreground line-through">€{offer.priceBefore.toFixed(2)}</span>
@@ -679,7 +679,7 @@ function OfferCard({
         <div className="flex items-center gap-2">
           <button
             onClick={onSave}
-            className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+            className="rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground hover:bg-secondary active:scale-[0.98]"
             title="Save to wallet"
           >
             👛 Save
@@ -689,7 +689,7 @@ function OfferCard({
               onClaim();
               onDismiss();
             }}
-            className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95"
+            className="rounded-md bg-gradient-brand px-3.5 py-2 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95 active:scale-[0.98]"
           >
             {offer.cta || "Claim"}
           </button>
