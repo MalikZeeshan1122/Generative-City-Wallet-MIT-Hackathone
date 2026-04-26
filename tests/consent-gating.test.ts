@@ -200,14 +200,25 @@ async function runCase(
     geo: consent.location,
     overpass: consent.location,
   });
-  const res = await (fetchLiveContext as unknown as (args: { data: unknown }) => Promise<any>)({
-    data: {
-      lat: 48.7758,
-      lon: 9.1829,
-      radiusM: 400,
-      consent: { telemetry: false, ...consent },
-    },
-  });
+  // The TanStack server-fn wrapper would issue an HTTP request when invoked
+  // from a client context. To test the handler in isolation, we call the
+  // private __executeServer entry point inside a Start AsyncLocalStorage
+  // context (which the worker runtime would normally provide).
+  const exec = (fetchLiveContext as unknown as {
+    __executeServer: (args: { data: unknown; method: string }) => Promise<any>;
+  }).__executeServer;
+  const wrapped = await runWithStartContext({ request: new Request("http://test") }, () =>
+    exec({
+      method: "POST",
+      data: {
+        lat: 48.7758,
+        lon: 9.1829,
+        radiusM: 400,
+        consent: { telemetry: false, ...consent },
+      },
+    })
+  );
+  const res = wrapped?.result ?? wrapped;
   assertEq(urlsTouched("api.open-meteo.com"), expect.weatherCalled, `${name} → Open-Meteo called == ${expect.weatherCalled}`);
   assertEq(urlsTouched("nominatim.openstreetmap.org"), expect.geoCalled, `${name} → Nominatim called == ${expect.geoCalled}`);
   assertEq(urlsTouched("overpass-api.de"), expect.overpassCalled, `${name} → Overpass called == ${expect.overpassCalled}`);
