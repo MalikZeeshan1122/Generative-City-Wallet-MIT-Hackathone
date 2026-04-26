@@ -414,9 +414,30 @@ export function LiveOffersExperience() {
         geocoding: "failed",
         overpass: "failed",
       });
+      const msg = e instanceof Error ? e.message : String(e);
+      // Detect bundler / module-resolution errors so the user sees an
+      // actionable toast instead of a blank screen or generic "failed".
+      const isModuleError =
+        /Cannot find module|Failed to resolve|Importing binding|is not a function|undefined is not an object|live-context/i
+          .test(msg) &&
+        // Only treat as module error if it mentions our server module
+        /live-context|fetchLiveContext|server\//i.test(msg);
+      if (isModuleError) {
+        toast.error("Live context module failed to load", {
+          description:
+            "The dev server may have a stale module graph. Try a hard reload (Cmd/Ctrl+Shift+R). Details: " +
+            msg.slice(0, 140),
+          duration: 10000,
+        });
+        pushDebug({
+          kind: "context",
+          summary: "Module resolution failed for fetchLiveContext",
+          inputs: { error: msg },
+        });
+      }
       setStatus({
         kind: "error",
-        reason: e instanceof Error ? e.message : "Could not load live context.",
+        reason: msg || "Could not load live context.",
       });
     }
   }, [generateForMerchant]);
