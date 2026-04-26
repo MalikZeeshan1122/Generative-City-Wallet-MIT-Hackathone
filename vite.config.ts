@@ -6,4 +6,14 @@
 // You can pass additional config via defineConfig({ vite: { ... } }) if needed.
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 
-export default defineConfig();
+// Build-time perf warnings:
+// - Warn (do not fail) when any client chunk exceeds 500kB.
+// - Vite's default warning threshold is 500kB; we make it explicit here so the
+//   intent is documented and easy to tune.
+export default defineConfig({
+  vite: {
+    build: {
+      chunkSizeWarningLimit: 500,
+    },
+  },
+});
