@@ -36,9 +36,29 @@ const QUICK_CITIES: { label: string; lat: number; lon: number }[] = [
 ];
 
 const LAST_CITY_KEY = "citywallet:lastCity:v1";
+const LAST_SEARCH_KEY = "citywallet:lastSearch:v1";
 
 type CitySource = "quick" | "search" | "gps" | "url";
 type SavedCity = { label: string; lat: number; lon: number; source?: CitySource; query?: string };
+type SavedSearch = { query: string; source: CitySource; savedAt: number };
+
+function loadSavedSearch(): SavedSearch | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_SEARCH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.query === "string" && typeof parsed.source === "string") {
+      return parsed as SavedSearch;
+    }
+  } catch {}
+  return null;
+}
+
+function persistSearch(s: SavedSearch) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(LAST_SEARCH_KEY, JSON.stringify(s)); } catch {}
+}
 
 function loadSavedCity(): SavedCity | null {
   if (typeof window === "undefined") return null;
@@ -70,6 +90,10 @@ type CachedContext = {
   value: Awaited<ReturnType<typeof fetchLiveContext>>;
 };
 const contextCache = new Map<string, CachedContext>();
+const cacheStats = { hits: 0, misses: 0, lastFetchAt: 0 as number, lastFetchKey: "" };
+const cacheListeners = new Set<() => void>();
+function notifyCacheListeners() { cacheListeners.forEach((fn) => { try { fn(); } catch {} }); }
+
 function cacheKey(lat: number, lon: number) {
   return `${lat.toFixed(3)},${lon.toFixed(3)}`;
 }
@@ -78,11 +102,27 @@ async function getLiveContextCached(lat: number, lon: number) {
   const hit = contextCache.get(key);
   const now = Date.now();
   if (hit && hit.expiresAt > now) {
+    cacheStats.hits += 1;
+    notifyCacheListeners();
     return { value: hit.value, fromCache: true as const };
   }
   const value = await fetchLiveContext({ data: { lat, lon } });
   contextCache.set(key, { expiresAt: now + CONTEXT_TTL_MS, value });
+  cacheStats.misses += 1;
+  cacheStats.lastFetchAt = now;
+  cacheStats.lastFetchKey = key;
+  notifyCacheListeners();
   return { value, fromCache: false as const };
+}
+
+function clearContextCache() {
+  contextCache.clear();
+  notifyCacheListeners();
+}
+
+function getCacheEntryExpiry(lat: number, lon: number): number | null {
+  const e = contextCache.get(cacheKey(lat, lon));
+  return e ? e.expiresAt : null;
 }
 
 function timeoutPromise<T>(p: Promise<T>, ms: number): Promise<T> {
