@@ -38,6 +38,12 @@ try {
   fail(`renderToString threw: ${err.name}: ${err.message}\n${err.stack ?? ""}`);
 }
 
+if (process.env.SSR_DEBUG) {
+  console.log("--- HTML preview (first 800 chars) ---");
+  console.log(html.slice(0, 800));
+  console.log("--- length:", html.length);
+}
+
 // Key UI elements that should appear in the SSR output
 const expectedSnippets = [
   "Mia's lunch break",                     // hero heading
