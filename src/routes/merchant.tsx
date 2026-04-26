@@ -546,17 +546,31 @@ function Merchant() {
   }
 
   /* ===== PDF export of the current offer ===== */
-  function exportOfferPdf() {
+  async function exportOfferPdf() {
     if (!offer) {
       log("warn", "No offer available to export yet.");
+      toast.warning("No offer available", { description: "Generate an offer first, then export." });
       return;
     }
+    if (exportingPdf) return;
     setExportingPdf(true);
+    const toastId = toast.loading("Generating receipt PDF…");
+    // Yield to let the UI paint the disabled/spinner state before the heavy synchronous jsPDF work.
+    await new Promise((r) => setTimeout(r, 30));
     try {
       const doc = new jsPDF({ unit: "pt", format: "a4" });
       const pageW = doc.internal.pageSize.getWidth();
+      const pageH = doc.internal.pageSize.getHeight();
       const margin = 48;
       let y = margin;
+
+      // helper: paginate when y nears the bottom
+      const ensureSpace = (needed: number) => {
+        if (y + needed > pageH - 60) {
+          doc.addPage();
+          y = margin;
+        }
+      };
 
       // Header bar
       doc.setFillColor(63, 81, 181); // indigo-ish
@@ -623,87 +637,141 @@ function Merchant() {
       y += 26;
 
       // Why now
-      doc.setFillColor(245, 246, 250);
-      const reasonLines = doc.splitTextToSize(offer.reason, pageW - margin * 2 - 20);
-      const reasonH = reasonLines.length * 14 + 26;
-      doc.roundedRect(margin, y, pageW - margin * 2, reasonH, 6, 6, "F");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9);
-      doc.setTextColor(63, 81, 181);
-      doc.text("WHY NOW", margin + 12, y + 16);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(60, 60, 70);
-      doc.text(reasonLines, margin + 12, y + 32);
-      y += reasonH + 24;
+      if (pdfPrefs.includeWhyNow) {
+        const reasonLines = doc.splitTextToSize(offer.reason, pageW - margin * 2 - 20);
+        const reasonH = reasonLines.length * 14 + 26;
+        ensureSpace(reasonH + 24);
+        doc.setFillColor(245, 246, 250);
+        doc.roundedRect(margin, y, pageW - margin * 2, reasonH, 6, 6, "F");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(9);
+        doc.setTextColor(63, 81, 181);
+        doc.text("WHY NOW", margin + 12, y + 16);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(10);
+        doc.setTextColor(60, 60, 70);
+        doc.text(reasonLines, margin + 12, y + 32);
+        y += reasonH + 24;
+      }
 
       // Context summary
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(12);
-      doc.setTextColor(20, 20, 30);
-      doc.text("Context summary", margin, y);
-      y += 16;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(60, 60, 70);
-      const ctxRows: [string, string][] = [
-        ["City", ctx.city],
-        ["Neighborhood", ctx.locality ?? "—"],
-        ["Weather", `${ctx.tempC}°C · ${ctx.condition}`],
-        ["When", `${ctx.weekday} ${String(ctx.hour).padStart(2, "0")}:00`],
-        ["User intent", ctx.userIntent],
-        ["Transaction density", `${Math.round(ctx.nearbyMerchant.transactionDensity * 100)}%`],
-        ["Walking distance", `${formatDistance(ctx.nearbyMerchant.distanceM)} (${formatWalkTime(ctx.nearbyMerchant.distanceM)})`],
-        ["Privacy mode", privacyMode ? "On (coords discarded)" : "Off"],
-        ["Offer source", offerSource || "n/a"],
-      ];
-      for (const [k, v] of ctxRows) {
+      if (pdfPrefs.includeContext) {
+        ensureSpace(180);
         doc.setFont("helvetica", "bold");
-        doc.text(k, margin, y);
+        doc.setFontSize(12);
+        doc.setTextColor(20, 20, 30);
+        doc.text("Context summary", margin, y);
+        y += 16;
         doc.setFont("helvetica", "normal");
-        doc.text(String(v), margin + 140, y);
-        y += 14;
+        doc.setFontSize(10);
+        doc.setTextColor(60, 60, 70);
+        const ctxRows: [string, string][] = [
+          ["City", ctx.city],
+          ["Neighborhood", ctx.locality ?? "—"],
+          ["Weather", `${ctx.tempC}°C · ${ctx.condition}`],
+          ["When", `${ctx.weekday} ${String(ctx.hour).padStart(2, "0")}:00`],
+          ["User intent", ctx.userIntent],
+          ["Transaction density", `${Math.round(ctx.nearbyMerchant.transactionDensity * 100)}%`],
+          ["Walking distance", `${formatDistance(ctx.nearbyMerchant.distanceM)} (${formatWalkTime(ctx.nearbyMerchant.distanceM)})`],
+          ["Privacy mode", privacyMode ? "On (coords discarded)" : "Off"],
+          ["Offer source", offerSource || "n/a"],
+        ];
+        for (const [k, v] of ctxRows) {
+          ensureSpace(16);
+          doc.setFont("helvetica", "bold");
+          doc.text(k, margin, y);
+          doc.setFont("helvetica", "normal");
+          doc.text(String(v), margin + 140, y);
+          y += 14;
+        }
+        y += 12;
       }
-      y += 12;
 
       // Merchant rules
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(12);
-      doc.setTextColor(20, 20, 30);
-      doc.text("Merchant rules applied", margin, y);
-      y += 16;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(10);
-      doc.setTextColor(60, 60, 70);
-      const ruleRows: [string, string][] = [
-        ["Goal", goal],
-        ["Max discount", `${maxDiscount}%`],
-        ["Item hint", item || "—"],
-        ["Tone hint", tone],
-      ];
-      for (const [k, v] of ruleRows) {
+      if (pdfPrefs.includeRules) {
+        ensureSpace(110);
         doc.setFont("helvetica", "bold");
-        doc.text(k, margin, y);
+        doc.setFontSize(12);
+        doc.setTextColor(20, 20, 30);
+        doc.text("Merchant rules applied", margin, y);
+        y += 16;
         doc.setFont("helvetica", "normal");
-        doc.text(String(v), margin + 140, y);
-        y += 14;
+        doc.setFontSize(10);
+        doc.setTextColor(60, 60, 70);
+        const ruleRows: [string, string][] = [
+          ["Goal", goal],
+          ["Max discount", `${maxDiscount}%`],
+          ["Item hint", item || "—"],
+          ["Tone hint", tone],
+        ];
+        for (const [k, v] of ruleRows) {
+          ensureSpace(16);
+          doc.setFont("helvetica", "bold");
+          doc.text(k, margin, y);
+          doc.setFont("helvetica", "normal");
+          doc.text(String(v), margin + 140, y);
+          y += 14;
+        }
+        y += 12;
+      }
+
+      // Your actions (per-merchant analytics for the selected merchant)
+      if (pdfPrefs.includeActions) {
+        ensureSpace(140);
+        const stat = analytics[currentMerchantKey()];
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(12);
+        doc.setTextColor(20, 20, 30);
+        doc.text("Your actions", margin, y);
+        y += 16;
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(10);
+        doc.setTextColor(60, 60, 70);
+        if (!stat) {
+          doc.text("No actions recorded yet for this merchant on this device.", margin, y);
+          y += 16;
+        } else {
+          const decided = stat.accepted + stat.dismissed;
+          const rate = decided > 0 ? Math.round((stat.accepted / decided) * 100) : 0;
+          const actionRows: [string, string][] = [
+            ["Regenerated", String(stat.regenerated)],
+            ["Accepted", String(stat.accepted)],
+            ["Dismissed", String(stat.dismissed)],
+            ["Decisions", String(decided)],
+            ["Accept rate", decided > 0 ? `${rate}%` : "n/a"],
+          ];
+          for (const [k, v] of actionRows) {
+            ensureSpace(16);
+            doc.setFont("helvetica", "bold");
+            doc.text(k, margin, y);
+            doc.setFont("helvetica", "normal");
+            doc.text(String(v), margin + 140, y);
+            y += 14;
+          }
+        }
       }
 
       // Footer
-      doc.setFontSize(8);
-      doc.setTextColor(140, 140, 150);
-      doc.text(
-        "City Wallet · MIT Hackathon · Powered by DSV-Gruppe (Deutscher Sparkassenverlag)",
-        pageW / 2,
-        doc.internal.pageSize.getHeight() - 24,
-        { align: "center" }
-      );
+      const totalPages = doc.getNumberOfPages();
+      for (let p = 1; p <= totalPages; p++) {
+        doc.setPage(p);
+        doc.setFontSize(8);
+        doc.setTextColor(140, 140, 150);
+        doc.text(
+          "City Wallet · MIT Hackathon · Powered by DSV-Gruppe (Deutscher Sparkassenverlag)",
+          pageW / 2,
+          pageH - 24,
+          { align: "center" }
+        );
+      }
 
       const slug = ctx.nearbyMerchant.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "");
       doc.save(`city-wallet-offer-${slug || "receipt"}.pdf`);
       log("ok", "Offer receipt exported as PDF.");
+      toast.success("Receipt download started", { id: toastId, description: `city-wallet-offer-${slug || "receipt"}.pdf` });
     } catch (e: any) {
       log("error", `PDF export failed: ${e?.message ?? "unknown error"}`);
+      toast.error("PDF export failed", { id: toastId, description: e?.message ?? "Unknown error" });
     } finally {
       setExportingPdf(false);
     }
