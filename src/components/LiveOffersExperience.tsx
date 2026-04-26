@@ -21,6 +21,13 @@ import {
   setRequestStatus,
   DEFAULT_REQUEST_STATUS,
 } from "@/lib/wallet-storage";
+import {
+  pushDebug,
+  getDebugLog,
+  clearDebugLog,
+  summarizeContextInputs,
+  type DebugEntry,
+} from "@/lib/debug-log";
 
 type LiveOffer = {
   id: string;
@@ -32,6 +39,14 @@ type LiveOffer = {
   signals?: OfferSignal[];
   txnsPerHour?: number;
 };
+
+// Per-merchant generation runtime state — tracks the in-flight 10s window,
+// last error/timeout so we can render an accurate countdown + retry button.
+type GenState =
+  | { kind: "idle" }
+  | { kind: "running"; startedAt: number; merchantId: string; merchantName: string }
+  | { kind: "done"; merchantId: string; source: string; durationMs: number }
+  | { kind: "failed"; merchantId: string; merchantName: string; reason: string; canRetry: boolean };
 
 type Status =
   | { kind: "idle" }
