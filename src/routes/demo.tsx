@@ -327,6 +327,7 @@ function Demo() {
           const cached = await getLiveContextCached(latitude, longitude);
           const res = cached.value;
           setContextCacheHit(cached.fromCache);
+          setCurrentCoords({ lat: latitude, lon: longitude });
           setCtx(res.context);
           setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
           const pick: SavedCity = { label: res.resolvedCity, lat: latitude, lon: longitude, source: "gps" };
@@ -369,6 +370,7 @@ function Demo() {
       const cached = await getLiveContextCached(city.lat, city.lon);
       const res = cached.value;
       setContextCacheHit(cached.fromCache);
+      setCurrentCoords({ lat: city.lat, lon: city.lon });
       setCtx(res.context);
       setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
       const pick: SavedCity = {
@@ -380,6 +382,11 @@ function Demo() {
       };
       lastPickRef.current = pick;
       persistCity(pick);
+      // Persist search query/source separately so the search box prefills
+      // correctly even when the selected city came from URL/quick/gps later.
+      if (opts.source === "search" && opts.query && opts.query.trim()) {
+        persistSearch({ query: opts.query, source: "search", savedAt: Date.now() });
+      }
       // sync URL so the link is shareable
       try {
         const url = new URL(window.location.href);
