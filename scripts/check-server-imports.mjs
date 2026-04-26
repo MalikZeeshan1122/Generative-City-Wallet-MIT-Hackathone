@@ -44,7 +44,12 @@ for (const root of ROOTS) {
     continue;
   }
   for (const file of files) {
-    const src = readFileSync(file, "utf8");
+    const raw = readFileSync(file, "utf8");
+    // Strip line and block comments so docstrings mentioning the path
+    // (e.g. example specifiers in comments) don't trigger false positives.
+    const src = raw
+      .replace(/\/\*[\s\S]*?\*\//g, (s) => s.replace(/[^\n]/g, " "))
+      .replace(/(^|[^:])\/\/[^\n]*/g, (m, p) => p + "");
     for (const pat of FORBIDDEN_PATTERNS) {
       pat.lastIndex = 0;
       let m;
