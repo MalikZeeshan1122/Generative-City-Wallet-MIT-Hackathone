@@ -11,7 +11,7 @@
  * Run with: bun run tests/consent-gating.test.ts
  */
 import { composeSignalsClient } from "../src/lib/compose-signals";
-import { computeLiveContext } from "../src/server/live-context";
+import { computeLiveContext } from "../src/server/live-context.server";
 import type { CityContext, NearbyMerchant } from "../src/lib/context-types";
 
 let passed = 0;
