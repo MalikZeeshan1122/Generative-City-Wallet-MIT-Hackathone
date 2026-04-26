@@ -26,6 +26,20 @@ export const Route = createFileRoute("/demo")({
 
 type Stage = "idle" | "notification" | "card" | "checkout" | "scanned" | "done";
 
+const QUICK_CITIES: { label: string; lat: number; lon: number }[] = [
+  { label: "Stuttgart", lat: 48.7758, lon: 9.1829 },
+  { label: "Berlin", lat: 52.5200, lon: 13.4050 },
+  { label: "Munich", lat: 48.1351, lon: 11.5820 },
+  { label: "Hamburg", lat: 53.5511, lon: 9.9937 },
+  { label: "Cologne", lat: 50.9375, lon: 6.9603 },
+  { label: "Frankfurt", lat: 50.1109, lon: 8.6821 },
+];
+
+function isInIframe() {
+  if (typeof window === "undefined") return false;
+  try { return window.self !== window.top; } catch { return true; }
+}
+
 function Demo() {
   const [ctx, setCtx] = useState<CityContext>(STUTTGART_DEFAULT);
   const [rule] = useState<MerchantRule>(DEFAULT_MERCHANT_RULE);
@@ -36,6 +50,9 @@ function Demo() {
   const [locating, setLocating] = useState(false);
   const [locError, setLocError] = useState<string>("");
   const [liveBadge, setLiveBadge] = useState<string>("");
+  const [embedded, setEmbedded] = useState(false);
+
+  useEffect(() => { setEmbedded(isInIframe()); }, []);
 
   const compositeState = useMemo(() => describeState(ctx), [ctx]);
 
@@ -75,10 +92,36 @@ function Demo() {
       },
       (err) => {
         setLocating(false);
-        setLocError(err.message || "Location permission denied.");
+        const code = err.code;
+        let msg = err.message || "Location permission denied.";
+        if (code === 1) {
+          msg = embedded
+            ? "Location blocked in this preview frame. Open the demo in a new tab — or pick a city below."
+            : "Permission denied. Allow location in your browser address bar — or pick a city below.";
+        } else if (code === 2) {
+          msg = "Position unavailable right now. Try again or pick a city below.";
+        } else if (code === 3) {
+          msg = "Location lookup timed out. Try again or pick a city below.";
+        }
+        setLocError(msg);
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 60_000 }
     );
+  }
+
+  async function useCity(city: { label: string; lat: number; lon: number }) {
+    setLocError("");
+    setLocating(true);
+    try {
+      const res = await fetchLiveContext({ data: { lat: city.lat, lon: city.lon } });
+      setCtx(res.context);
+      setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
+      await regenerate(res.context);
+    } catch (e: any) {
+      setLocError(e?.message ?? "Failed to fetch live context.");
+    } finally {
+      setLocating(false);
+    }
   }
 
   useEffect(() => {
@@ -123,8 +166,37 @@ function Demo() {
                   <p className="mt-1.5 text-[10px] uppercase tracking-widest text-success">Live · {liveBadge}</p>
                 )}
                 {locError && (
-                  <p className="mt-1.5 text-[10px] text-destructive">{locError}</p>
+                  <p className="mt-1.5 text-[10px] text-destructive" role="alert">{locError}</p>
                 )}
+                {embedded && !liveBadge && (
+                  <p className="mt-1.5 text-[10px] text-muted-foreground">
+                    Tip: browser geolocation is blocked inside the editor preview.{" "}
+                    <a
+                      href={typeof window !== "undefined" ? window.location.href : "/demo"}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline text-brand"
+                    >
+                      Open in a new tab
+                    </a>{" "}
+                    or pick a city below.
+                  </p>
+                )}
+                <div className="mt-2">
+                  <p className="text-[10px] uppercase tracking-widest text-muted-foreground">Quick cities</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {QUICK_CITIES.map((c) => (
+                      <button
+                        key={c.label}
+                        onClick={() => useCity(c)}
+                        disabled={locating || loading}
+                        className="rounded-full border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground transition hover:bg-secondary disabled:opacity-60"
+                      >
+                        {c.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <SignalChip icon="🌡" label="Temperature" value={`${ctx.tempC}°C`} />
