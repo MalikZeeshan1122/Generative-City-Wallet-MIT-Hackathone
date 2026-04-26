@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "@tanstack/react-router";
-import { fetchLiveContext } from "@/server/live-context";
+import { fetchLiveContext } from "../server/live-context";
 import { generateOffer } from "@/server/generate-offer";
 import { DEFAULT_MERCHANT_RULE, type CityContext, type GeneratedOffer, type NearbyMerchant } from "@/lib/context-types";
 import { WorldMapPicker } from "@/components/WorldMapPicker";
