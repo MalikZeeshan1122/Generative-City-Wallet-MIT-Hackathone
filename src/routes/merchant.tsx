@@ -1,6 +1,7 @@
 import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
+import jsPDF from "jspdf";
 import {
   STUTTGART_DEFAULT,
   type CityContext,
@@ -15,14 +16,44 @@ type SearchParams = {
   city?: string;
   locality?: string;
   privacy?: string;
+  // surfaced for validation banner
+  __invalid?: { reason: string; raw: Record<string, unknown> };
 };
 
 export const Route = createFileRoute("/merchant")({
-  validateSearch: (search: Record<string, unknown>): SearchParams => ({
-    city: typeof search.city === "string" ? search.city : undefined,
-    locality: typeof search.locality === "string" ? search.locality : undefined,
-    privacy: typeof search.privacy === "string" ? search.privacy : undefined,
-  }),
+  validateSearch: (search: Record<string, unknown>): SearchParams => {
+    const cityRaw = search.city;
+    const localityRaw = search.locality;
+    const privacyRaw = search.privacy;
+    const hasShareIntent = "city" in search || "locality" in search || "privacy" in search;
+
+    let invalidReason = "";
+
+    const city = typeof cityRaw === "string" && cityRaw.trim() ? cityRaw.trim() : undefined;
+    const locality = typeof localityRaw === "string" && localityRaw.trim() ? localityRaw.trim() : undefined;
+
+    let privacy: string | undefined;
+    if (privacyRaw === undefined) {
+      privacy = undefined;
+    } else if (privacyRaw === "1" || privacyRaw === "0") {
+      privacy = privacyRaw;
+    } else {
+      invalidReason = `The "privacy" flag must be 1 or 0 — got "${String(privacyRaw)}".`;
+    }
+
+    if (!invalidReason && hasShareIntent && !city && !locality) {
+      invalidReason = "The share link is missing both city and locality.";
+    }
+
+    return {
+      city,
+      locality,
+      privacy,
+      __invalid: invalidReason
+        ? { reason: invalidReason, raw: { city: cityRaw, locality: localityRaw, privacy: privacyRaw } }
+        : undefined,
+    };
+  },
   head: () => ({
     meta: [
       { title: "Merchant view — City Wallet" },
@@ -62,8 +93,68 @@ function makeSyntheticMerchants(seedCity: string, radius: number): NearbyMerchan
   }).sort((a, b) => a.distanceM - b.distanceM);
 }
 
+/* ===== Walking helpers (avg pace ~5 km/h = ~83 m/min) ===== */
+const WALK_M_PER_MIN = 83;
+function formatDistance(m: number): string {
+  if (m < 1000) return `${m}m`;
+  return `${(m / 1000).toFixed(m < 10000 ? 1 : 0)}km`;
+}
+function formatWalkTime(m: number): string {
+  const mins = m / WALK_M_PER_MIN;
+  if (mins < 1) return "<1 min walk";
+  if (mins < 60) return `~${Math.round(mins)} min walk`;
+  const h = Math.floor(mins / 60);
+  const rem = Math.round(mins % 60);
+  return `~${h}h ${rem}m walk`;
+}
+
+/* ===== localStorage persistence ===== */
+const PREFS_KEY = "city-wallet:merchant-prefs:v1";
+const ANALYTICS_KEY = "city-wallet:merchant-analytics:v1";
+
+type StoredPrefs = {
+  radius?: number;
+  privacyMode?: boolean;
+  lastMerchant?: { id: string; name: string; category: string; distanceM: number; transactionDensity: number } | null;
+};
+
+function loadPrefs(): StoredPrefs {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(PREFS_KEY);
+    return raw ? (JSON.parse(raw) as StoredPrefs) : {};
+  } catch {
+    return {};
+  }
+}
+function savePrefs(p: StoredPrefs) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch { /* quota / private mode */ }
+}
+
+/* ===== Action analytics ===== */
+type MerchantStat = { name: string; category: string; regenerated: number; accepted: number; dismissed: number };
+type Analytics = Record<string, MerchantStat>;
+
+function loadAnalytics(): Analytics {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(ANALYTICS_KEY);
+    return raw ? (JSON.parse(raw) as Analytics) : {};
+  } catch {
+    return {};
+  }
+}
+function saveAnalytics(a: Analytics) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(ANALYTICS_KEY, JSON.stringify(a)); } catch { /* ignore */ }
+}
+
 function Merchant() {
   const search = useSearch({ from: "/merchant" });
+  // Read persisted prefs once before initialising state
+  const persistedPrefs = useMemo(loadPrefs, []);
+  const persistedAnalytics = useMemo(loadAnalytics, []);
 
   const [goal, setGoal] = useState("Fill quiet lunch hour");
   const [maxDiscount, setMaxDiscount] = useState(20);
@@ -74,8 +165,14 @@ function Merchant() {
   // Live location + privacy state
   const [locStatus, setLocStatus] = useState<LocStatus>("idle");
   const [locError, setLocError] = useState<string>("");
-  const [privacyMode, setPrivacyMode] = useState<boolean>(search.privacy !== "0");
-  const [radius, setRadius] = useState(400);
+  // URL takes precedence over persisted prefs for privacy, then prefs, then default (true)
+  const [privacyMode, setPrivacyMode] = useState<boolean>(
+    search.privacy !== undefined ? search.privacy !== "0" : (persistedPrefs.privacyMode ?? true)
+  );
+  const [radius, setRadius] = useState<number>(persistedPrefs.radius ?? 400);
+
+  // Share-link validation banner
+  const [shareLinkError, setShareLinkError] = useState<string>(search.__invalid?.reason ?? "");
 
   // Hydrate from share-context URL (city/locality only — never coordinates)
   const initialCtx = useMemo<CityContext>(() => {
@@ -90,13 +187,15 @@ function Merchant() {
   const [merchantsStatus, setMerchantsStatus] = useState<MerchantsStatus>("idle");
   const [merchantsError, setMerchantsError] = useState<string>("");
   const [merchantQuery, setMerchantQuery] = useState("");
-  const [selectedMerchantId, setSelectedMerchantId] = useState<string | null>(null);
+  const [selectedMerchantId, setSelectedMerchantId] = useState<string | null>(persistedPrefs.lastMerchant?.id ?? null);
   const [editingPlace, setEditingPlace] = useState(false);
   const [cityDraft, setCityDraft] = useState(initialCtx.city);
   const [localityDraft, setLocalityDraft] = useState(initialCtx.locality ?? "");
   const [offer, setOffer] = useState<GeneratedOffer | null>(null);
   const [offerSource, setOfferSource] = useState<string>("");
   const [offerLoading, setOfferLoading] = useState(false);
+  const [analytics, setAnalytics] = useState<Analytics>(persistedAnalytics);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   // Activity log
   const [logs, setLogs] = useState<LogEntry[]>([]);
@@ -133,10 +232,58 @@ function Merchant() {
     if (search.city) {
       log("info", `Hydrated from shared context · ${search.city}${search.locality ? " · " + search.locality : ""}`);
     }
+    if (search.__invalid) {
+      log("error", `Invalid share link · ${search.__invalid.reason}`);
+    }
+    if (persistedPrefs.radius || persistedPrefs.privacyMode !== undefined || persistedPrefs.lastMerchant) {
+      log("info", `Restored saved prefs · radius ${persistedPrefs.radius ?? 400}m · privacy ${persistedPrefs.privacyMode === false ? "off" : "on"}${persistedPrefs.lastMerchant ? " · last merchant " + persistedPrefs.lastMerchant.name : ""}`);
+    }
+    // Hydrate context with last selected merchant from prefs (so the offer reflects it on initial render)
+    if (persistedPrefs.lastMerchant) {
+      const m = persistedPrefs.lastMerchant;
+      const next: CityContext = {
+        ...initialCtx,
+        nearbyMerchant: {
+          name: m.name, category: m.category, distanceM: m.distanceM,
+          transactionDensity: m.transactionDensity, inventoryNote: initialCtx.nearbyMerchant.inventoryNote,
+        },
+      };
+      setCtx(next);
+      log("info", "Initial preview offer using last selected merchant.");
+      generateForContext(next);
+      return;
+    }
     log("info", "Initial preview offer for default Stuttgart context.");
     generateForContext(initialCtx);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Persist prefs whenever radius / privacy / selected merchant change
+  useEffect(() => {
+    const m = merchants.find((x) => x.id === selectedMerchantId) ?? null;
+    const lastMerchant = m
+      ? { id: m.id, name: m.name, category: m.category, distanceM: m.distanceM, transactionDensity: m.transactionDensity }
+      : persistedPrefs.lastMerchant ?? null;
+    savePrefs({ radius, privacyMode, lastMerchant });
+  }, [radius, privacyMode, selectedMerchantId, merchants, persistedPrefs.lastMerchant]);
+
+  // Persist analytics whenever they change
+  useEffect(() => { saveAnalytics(analytics); }, [analytics]);
+
+  /* ===== Analytics helpers ===== */
+  function bumpAnalytics(merchantKey: string, name: string, category: string, kind: "regenerated" | "accepted" | "dismissed") {
+    setAnalytics((prev) => {
+      const existing = prev[merchantKey] ?? { name, category, regenerated: 0, accepted: 0, dismissed: 0 };
+      return { ...prev, [merchantKey]: { ...existing, name, category, [kind]: existing[kind] + 1 } };
+    });
+  }
+  function clearAnalytics() {
+    setAnalytics({});
+    log("info", "Cleared local analytics.");
+  }
+  function currentMerchantKey(): string {
+    return selectedMerchantId ?? `ctx:${ctx.nearbyMerchant.name}`;
+  }
 
   function startLocation() {
     setLocError("");
@@ -274,7 +421,17 @@ function Merchant() {
 
   function regenerateForSelected() {
     log("info", "Regenerating offer for currently selected merchant…");
+    bumpAnalytics(currentMerchantKey(), ctx.nearbyMerchant.name, ctx.nearbyMerchant.category, "regenerated");
     generateForContext(ctx);
+  }
+
+  function acceptCurrent() {
+    bumpAnalytics(currentMerchantKey(), ctx.nearbyMerchant.name, ctx.nearbyMerchant.category, "accepted");
+    log("ok", `Accepted offer for ${ctx.nearbyMerchant.name}.`);
+  }
+  function dismissCurrent() {
+    bumpAnalytics(currentMerchantKey(), ctx.nearbyMerchant.name, ctx.nearbyMerchant.category, "dismissed");
+    log("warn", `Dismissed offer for ${ctx.nearbyMerchant.name}.`);
   }
 
   function applyManualPlace() {
@@ -315,6 +472,180 @@ function Merchant() {
     }
   }
 
+  /* ===== Recovery from invalid share link ===== */
+  function recoverToLiveFlow() {
+    setShareLinkError("");
+    // Clean URL params client-side without a full reload
+    if (typeof window !== "undefined") {
+      window.history.replaceState({}, "", "/merchant");
+    }
+    log("ok", "Recovered to live flow · invalid share params discarded.");
+  }
+
+  /* ===== PDF export of the current offer ===== */
+  function exportOfferPdf() {
+    if (!offer) {
+      log("warn", "No offer available to export yet.");
+      return;
+    }
+    setExportingPdf(true);
+    try {
+      const doc = new jsPDF({ unit: "pt", format: "a4" });
+      const pageW = doc.internal.pageSize.getWidth();
+      const margin = 48;
+      let y = margin;
+
+      // Header bar
+      doc.setFillColor(63, 81, 181); // indigo-ish
+      doc.rect(0, 0, pageW, 70, "F");
+      doc.setTextColor(255, 255, 255);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(18);
+      doc.text("City Wallet · Offer Receipt", margin, 32);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.text(`Generated ${new Date().toLocaleString()}`, margin, 52);
+
+      y = 110;
+      doc.setTextColor(20, 20, 30);
+
+      // Merchant block
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(14);
+      doc.text(`${ctx.nearbyMerchant.name}`, margin, y);
+      y += 18;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(90, 90, 100);
+      doc.text(
+        `${ctx.nearbyMerchant.category} · ${ctx.city}${ctx.locality ? " · " + ctx.locality : ""} · ${formatDistance(ctx.nearbyMerchant.distanceM)} (${formatWalkTime(ctx.nearbyMerchant.distanceM)})`,
+        margin,
+        y
+      );
+      y += 28;
+
+      // Offer headline
+      doc.setTextColor(20, 20, 30);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(16);
+      const headlineLines = doc.splitTextToSize(`${offer.emoji}  ${offer.headline}`, pageW - margin * 2);
+      doc.text(headlineLines, margin, y);
+      y += headlineLines.length * 20 + 6;
+
+      // Body
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      doc.setTextColor(60, 60, 70);
+      const bodyLines = doc.splitTextToSize(offer.body, pageW - margin * 2);
+      doc.text(bodyLines, margin, y);
+      y += bodyLines.length * 15 + 18;
+
+      // Discount + price
+      doc.setDrawColor(220, 220, 230);
+      doc.setLineWidth(0.5);
+      doc.line(margin, y, pageW - margin, y);
+      y += 22;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(13);
+      doc.setTextColor(20, 130, 90);
+      doc.text(`-${offer.discountPct}%`, margin, y);
+      doc.setTextColor(20, 20, 30);
+      doc.text(`${offer.itemName}`, margin + 60, y);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      doc.setTextColor(90, 90, 100);
+      doc.text(`EUR ${offer.priceBefore.toFixed(2)} -> EUR ${offer.priceAfter.toFixed(2)}`, pageW - margin, y, { align: "right" });
+      y += 18;
+      doc.text(`Valid for ${offer.validForMinutes} minutes · Tone: ${offer.tone}`, margin, y);
+      y += 26;
+
+      // Why now
+      doc.setFillColor(245, 246, 250);
+      const reasonLines = doc.splitTextToSize(offer.reason, pageW - margin * 2 - 20);
+      const reasonH = reasonLines.length * 14 + 26;
+      doc.roundedRect(margin, y, pageW - margin * 2, reasonH, 6, 6, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9);
+      doc.setTextColor(63, 81, 181);
+      doc.text("WHY NOW", margin + 12, y + 16);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(60, 60, 70);
+      doc.text(reasonLines, margin + 12, y + 32);
+      y += reasonH + 24;
+
+      // Context summary
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.setTextColor(20, 20, 30);
+      doc.text("Context summary", margin, y);
+      y += 16;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(60, 60, 70);
+      const ctxRows: [string, string][] = [
+        ["City", ctx.city],
+        ["Neighborhood", ctx.locality ?? "—"],
+        ["Weather", `${ctx.tempC}°C · ${ctx.condition}`],
+        ["When", `${ctx.weekday} ${String(ctx.hour).padStart(2, "0")}:00`],
+        ["User intent", ctx.userIntent],
+        ["Transaction density", `${Math.round(ctx.nearbyMerchant.transactionDensity * 100)}%`],
+        ["Walking distance", `${formatDistance(ctx.nearbyMerchant.distanceM)} (${formatWalkTime(ctx.nearbyMerchant.distanceM)})`],
+        ["Privacy mode", privacyMode ? "On (coords discarded)" : "Off"],
+        ["Offer source", offerSource || "n/a"],
+      ];
+      for (const [k, v] of ctxRows) {
+        doc.setFont("helvetica", "bold");
+        doc.text(k, margin, y);
+        doc.setFont("helvetica", "normal");
+        doc.text(String(v), margin + 140, y);
+        y += 14;
+      }
+      y += 12;
+
+      // Merchant rules
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.setTextColor(20, 20, 30);
+      doc.text("Merchant rules applied", margin, y);
+      y += 16;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(60, 60, 70);
+      const ruleRows: [string, string][] = [
+        ["Goal", goal],
+        ["Max discount", `${maxDiscount}%`],
+        ["Item hint", item || "—"],
+        ["Tone hint", tone],
+      ];
+      for (const [k, v] of ruleRows) {
+        doc.setFont("helvetica", "bold");
+        doc.text(k, margin, y);
+        doc.setFont("helvetica", "normal");
+        doc.text(String(v), margin + 140, y);
+        y += 14;
+      }
+
+      // Footer
+      doc.setFontSize(8);
+      doc.setTextColor(140, 140, 150);
+      doc.text(
+        "City Wallet · MIT Hackathon · Powered by DSV-Gruppe (Deutscher Sparkassenverlag)",
+        pageW / 2,
+        doc.internal.pageSize.getHeight() - 24,
+        { align: "center" }
+      );
+
+      const slug = ctx.nearbyMerchant.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "");
+      doc.save(`city-wallet-offer-${slug || "receipt"}.pdf`);
+      log("ok", "Offer receipt exported as PDF.");
+    } catch (e: any) {
+      log("error", `PDF export failed: ${e?.message ?? "unknown error"}`);
+    } finally {
+      setExportingPdf(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />
@@ -333,6 +664,40 @@ function Merchant() {
             <button onClick={() => setActive(!active)} className="rounded-md border border-border px-2 py-1 text-xs">{active ? "Pause" : "Resume"}</button>
           </div>
         </div>
+
+        {/* SHARE-LINK VALIDATION BANNER */}
+        {shareLinkError && (
+          <div className="mt-6 flex items-start gap-4 rounded-2xl border border-warning/40 bg-warning/10 p-4 shadow-card">
+            <span className="mt-0.5 text-lg">⚠️</span>
+            <div className="min-w-0 flex-1">
+              <p className="font-display text-sm font-semibold text-[oklch(0.45_0.16_75)]">
+                That share-context link looks off
+              </p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {shareLinkError} Falling back to demo context — you can still use the live flow below.
+              </p>
+              {search.__invalid && (
+                <p className="mt-1 font-mono text-[10px] text-muted-foreground">
+                  received: city={JSON.stringify(search.__invalid.raw.city)} · locality={JSON.stringify(search.__invalid.raw.locality)} · privacy={JSON.stringify(search.__invalid.raw.privacy)}
+                </p>
+              )}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  onClick={recoverToLiveFlow}
+                  className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated"
+                >
+                  Continue with live flow
+                </button>
+                <button
+                  onClick={() => setShareLinkError("")}
+                  className="rounded-md border border-border bg-background px-3 py-1.5 text-xs"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* LIVE LOCATION + CONTEXT CARD */}
         <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_1fr]">
@@ -443,25 +808,44 @@ function Merchant() {
                 </span>
               </div>
               {offer ? (
-                <div className="mt-4 grid gap-4 md:grid-cols-[1fr_auto] items-start">
-                  <div>
-                    <div className="flex items-start gap-3">
-                      <div className="text-3xl">{offer.emoji}</div>
-                      <div>
-                        <p className="font-display text-xl font-semibold leading-snug">{offer.headline}</p>
-                        <p className="mt-1 text-sm text-muted-foreground">{offer.body}</p>
-                      </div>
+                <div className="mt-4">
+                  <div className="flex items-start gap-3">
+                    <div className="text-3xl">{offer.emoji}</div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-xl font-semibold leading-snug">{offer.headline}</p>
+                      <p className="mt-1 text-sm text-muted-foreground">{offer.body}</p>
                     </div>
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="rounded-full bg-success/15 px-2 py-0.5 font-semibold text-success">−{offer.discountPct}%</span>
-                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.itemName}</span>
-                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.tone}</span>
-                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.validForMinutes} min</span>
-                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">€{offer.priceBefore.toFixed(2)} → €{offer.priceAfter.toFixed(2)}</span>
-                    </div>
-                    <p className="mt-3 rounded-lg border border-dashed border-border bg-secondary/40 p-3 text-xs text-muted-foreground">
-                      <span className="font-semibold uppercase tracking-widest text-brand">Why now · </span>{offer.reason}
-                    </p>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="rounded-full bg-success/15 px-2 py-0.5 font-semibold text-success">−{offer.discountPct}%</span>
+                    <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.itemName}</span>
+                    <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.tone}</span>
+                    <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.validForMinutes} min</span>
+                    <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">€{offer.priceBefore.toFixed(2)} → €{offer.priceAfter.toFixed(2)}</span>
+                  </div>
+                  <p className="mt-3 rounded-lg border border-dashed border-border bg-secondary/40 p-3 text-xs text-muted-foreground">
+                    <span className="font-semibold uppercase tracking-widest text-brand">Why now · </span>{offer.reason}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button
+                      onClick={acceptCurrent}
+                      className="rounded-md bg-success/15 px-3 py-1.5 text-xs font-semibold text-success hover:bg-success/25"
+                    >
+                      ✓ Mark accepted
+                    </button>
+                    <button
+                      onClick={dismissCurrent}
+                      className="rounded-md border border-border bg-background px-3 py-1.5 text-xs hover:bg-secondary/60"
+                    >
+                      ✕ Mark dismissed
+                    </button>
+                    <button
+                      onClick={exportOfferPdf}
+                      disabled={exportingPdf}
+                      className="ml-auto rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated disabled:opacity-60"
+                    >
+                      {exportingPdf ? "Exporting…" : "⬇ Export receipt PDF"}
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -589,8 +973,16 @@ function Merchant() {
                             <div className={`flex items-center justify-between gap-4 py-3 ${selectedMerchantId === m.id ? "bg-brand-soft/30 -mx-2 px-2 rounded" : ""}`}>
                               <button onClick={() => pickMerchant(m)} className="min-w-0 flex-1 text-left">
                                 <p className="truncate font-medium">{m.name}</p>
-                                <p className="text-xs text-muted-foreground capitalize">
-                                  {m.category} · density {Math.round(m.transactionDensity * 100)}% · {m.distanceM}m
+                                <p className="text-xs text-muted-foreground">
+                                  <span className="capitalize">{m.category}</span> · density {Math.round(m.transactionDensity * 100)}%
+                                </p>
+                                <p className="mt-0.5 flex items-center gap-2 text-[11px] text-muted-foreground">
+                                  <span className="rounded-full border border-border bg-background px-1.5 py-0.5 font-medium text-foreground">
+                                    📍 {formatDistance(m.distanceM)}
+                                  </span>
+                                  <span className="rounded-full border border-border bg-background px-1.5 py-0.5">
+                                    🚶 {formatWalkTime(m.distanceM)}
+                                  </span>
                                 </p>
                               </button>
                               {selectedMerchantId === m.id ? (
@@ -615,6 +1007,9 @@ function Merchant() {
                 )}
               </div>
             </div>
+
+            {/* ACTIONS ANALYTICS PANEL */}
+            <ActionsAnalyticsPanel analytics={analytics} onClear={clearAnalytics} />
 
             <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
               <div className="flex items-baseline justify-between">
@@ -754,6 +1149,122 @@ function Pill({ label, value }: { label: string; value: string }) {
     <div className="rounded-md border border-border bg-background px-2.5 py-1.5">
       <p className="text-[9px] uppercase tracking-widest text-muted-foreground">{label}</p>
       <p className="truncate text-sm font-medium">{value}</p>
+    </div>
+  );
+}
+
+/* === Actions analytics panel === */
+
+function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; onClear: () => void }) {
+  const rows = Object.entries(analytics)
+    .map(([id, s]) => {
+      const shown = s.regenerated + s.accepted + s.dismissed;
+      const decided = s.accepted + s.dismissed;
+      const acceptRate = decided > 0 ? s.accepted / decided : 0;
+      return { id, ...s, shown, decided, acceptRate };
+    })
+    .sort((a, b) => b.shown - a.shown);
+
+  const totals = rows.reduce(
+    (acc, r) => ({
+      regenerated: acc.regenerated + r.regenerated,
+      accepted: acc.accepted + r.accepted,
+      dismissed: acc.dismissed + r.dismissed,
+    }),
+    { regenerated: 0, accepted: 0, dismissed: 0 }
+  );
+  const totalDecided = totals.accepted + totals.dismissed;
+  const overallRate = totalDecided > 0 ? totals.accepted / totalDecided : 0;
+
+  return (
+    <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
+      <div className="flex items-baseline justify-between">
+        <div>
+          <h2 className="font-display text-lg font-semibold">Actions analytics</h2>
+          <p className="text-xs text-muted-foreground">
+            Per-merchant accept / regenerate / dismiss tracked locally on this device.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-[10px] uppercase tracking-widest text-muted-foreground">{rows.length} merchants</span>
+          {rows.length > 0 && (
+            <button onClick={onClear} className="rounded-md border border-border px-2 py-0.5 text-[11px]">Reset</button>
+          )}
+        </div>
+      </div>
+
+      {rows.length === 0 ? (
+        <p className="mt-4 rounded-lg border border-dashed border-border bg-secondary/40 p-4 text-sm text-muted-foreground">
+          No actions recorded yet. Hit <b>Regenerate offer</b>, <b>Mark accepted</b> or <b>Mark dismissed</b> to populate this panel.
+        </p>
+      ) : (
+        <>
+          <div className="mt-4 grid gap-3 sm:grid-cols-4">
+            <MiniStat label="Regenerated" value={String(totals.regenerated)} />
+            <MiniStat label="Accepted" value={String(totals.accepted)} tone="success" />
+            <MiniStat label="Dismissed" value={String(totals.dismissed)} tone="muted" />
+            <MiniStat label="Overall accept rate" value={`${Math.round(overallRate * 100)}%`} tone="brand" />
+          </div>
+
+          <div className="mt-5 overflow-hidden rounded-lg border border-border">
+            <table className="w-full text-sm">
+              <thead className="bg-secondary/40 text-[10px] uppercase tracking-widest text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 text-left font-medium">Merchant</th>
+                  <th className="px-3 py-2 text-right font-medium">Regen</th>
+                  <th className="px-3 py-2 text-right font-medium">Accept</th>
+                  <th className="px-3 py-2 text-right font-medium">Dismiss</th>
+                  <th className="px-3 py-2 text-right font-medium">Accept rate</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td className="px-3 py-2">
+                      <p className="font-medium">{r.name}</p>
+                      <p className="text-[11px] text-muted-foreground capitalize">{r.category}</p>
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">{r.regenerated}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-success">{r.accepted}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{r.dismissed}</td>
+                    <td className="px-3 py-2 text-right">
+                      {r.decided === 0 ? (
+                        <span className="text-[11px] text-muted-foreground">no decisions yet</span>
+                      ) : (
+                        <div className="flex items-center justify-end gap-2">
+                          <div className="h-1.5 w-20 overflow-hidden rounded-full bg-secondary">
+                            <div
+                              className={`h-full ${r.acceptRate >= 0.3 ? "bg-success" : "bg-warning"}`}
+                              style={{ width: `${Math.round(r.acceptRate * 100)}%` }}
+                            />
+                          </div>
+                          <span className="w-10 text-right tabular-nums text-xs font-semibold">
+                            {Math.round(r.acceptRate * 100)}%
+                          </span>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function MiniStat({ label, value, tone }: { label: string; value: string; tone?: "success" | "brand" | "muted" }) {
+  const cls =
+    tone === "success" ? "text-success"
+    : tone === "brand" ? "text-brand"
+    : tone === "muted" ? "text-muted-foreground"
+    : "text-foreground";
+  return (
+    <div className="rounded-lg border border-border bg-background p-3">
+      <p className="text-[10px] uppercase tracking-widest text-muted-foreground">{label}</p>
+      <p className={`mt-1 font-display text-2xl font-semibold tabular-nums ${cls}`}>{value}</p>
     </div>
   );
 }
