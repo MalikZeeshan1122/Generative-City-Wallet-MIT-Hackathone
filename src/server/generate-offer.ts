@@ -78,12 +78,21 @@ MERCHANT RULE:
 Generate the perfect offer for this exact moment.`;
 
     try {
-      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+      // Bound the AI call so a slow gateway never causes the worker to 504
+      // (the platform kills us at ~30s; we'd rather show the fallback offer
+      // and surface "source: timeout" than spin a request the user sees fail).
+      const ctrl = new AbortController();
+      const timeoutMs = 10_000;
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      let res: Response;
+      try {
+        res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${apiKey}`,
           "Content-Type": "application/json",
         },
+        signal: ctrl.signal,
         body: JSON.stringify({
           model: "google/gemini-2.5-flash",
           messages: [
@@ -122,7 +131,10 @@ Generate the perfect offer for this exact moment.`;
           ],
           tool_choice: { type: "function", function: { name: "emit_offer" } },
         }),
-      });
+        });
+      } finally {
+        clearTimeout(timer);
+      }
 
       if (!res.ok) {
         const body = await res.text().catch(() => "");
@@ -149,6 +161,13 @@ Generate the perfect offer for this exact moment.`;
       parsed.priceAfter = +(parsed.priceBefore * (1 - parsed.discountPct / 100)).toFixed(2);
       return { offer: parsed, source: "ai" as const };
     } catch (e) {
+      if ((e as { name?: string })?.name === "AbortError") {
+        await logServerEvent("warn", `AI gateway timed out after ${10_000}ms — using fallback`, {
+          city: context.city,
+          merchant: context.nearbyMerchant?.name,
+        });
+        return { offer: FALLBACK(context, rule), source: "timeout" as const };
+      }
       console.error("generateOffer error", e);
       await logServerEvent("error", "generateOffer threw", {
         error: e instanceof Error ? e.message : String(e),
