@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
 import { LiveOffersExperience } from "@/components/LiveOffersExperience";
+import { MeetMiaWalkthrough } from "@/components/MeetMiaWalkthrough";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -15,10 +17,22 @@ export const Route = createFileRoute("/")({
 });
 
 function Index() {
+  const [miaOpen, setMiaOpen] = useState(false);
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />
       <main>
+        {/* Floating "Meet Mia" launcher — surfaces the brief's exact scenario in 4 steps */}
+        <button
+          type="button"
+          onClick={() => setMiaOpen(true)}
+          className="fixed bottom-3 left-3 z-[55] inline-flex items-center gap-2 rounded-full border border-border bg-card/95 px-3 py-1.5 text-[11px] font-semibold text-foreground shadow-elevated backdrop-blur-md transition hover:bg-secondary active:scale-[0.98] sm:bottom-6 sm:left-6 sm:text-xs"
+        >
+          <span className="h-2 w-2 rounded-full bg-success animate-pulse-ring" aria-hidden />
+          ▶ Meet Mia · 4-step demo
+        </button>
+        <MeetMiaWalkthrough open={miaOpen} onClose={() => setMiaOpen(false)} />
+
         {/* LIVE OFFERS — auto-detect location, real cafés, AI-generated offers as popups */}
         <LiveOffersExperience />
 
