@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { CityContext, NearbyMerchant, WeatherCondition } from "@/lib/context-types";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import type { OfferSignal } from "@/server/offers";
 
 async function logServerEvent(
   level: "info" | "warn" | "error",
@@ -55,11 +56,130 @@ const CATEGORY_MAP: Record<string, string> = {
   food_court: "food court",
 };
 
+/**
+ * Simulated Payone transaction-density model.
+ *
+ * In production this would be wired to the Payone transaction feed (a key DSV
+ * asset). Here we synthesize a plausible "txns/hour" signal per merchant using
+ * a seeded baseline, the day-of-week shape, and the local hour shape — so
+ * the same café feels quiet at 14:00 on Tue and busy at 12:30 on Sat.
+ *
+ * Returns a value in 0..1 where 1.0 = unusually busy and lower = quiet
+ * (= "good time to push an offer").
+ */
+function simulatePayoneDensity(seed: number, hour: number, weekday: string): {
+  density: number;
+  txnsPerHour: number;
+  baseline: number;
+} {
+  // Seeded baseline 0.45..0.95 — each merchant's "normal" volume
+  const baseline = 0.45 + ((seed % 50) / 100);
+  // Weekday multiplier (weekend = busier)
+  const weekendBoost = weekday === "Sat" || weekday === "Sun" ? 1.15 : 1.0;
+  // Hourly demand shape: lull mornings + mid-afternoon, peak at lunch + evening
+  const shape =
+    hour < 7 ? 0.15 :
+    hour < 10 ? 0.55 :
+    hour < 12 ? 0.75 :
+    hour < 14 ? 1.05 :
+    hour < 16 ? 0.45 :  // afternoon lull — prime offer window
+    hour < 19 ? 0.85 :
+    hour < 22 ? 1.0 :
+    0.25;
+  const density = Math.max(0.05, Math.min(1, baseline * shape * weekendBoost));
+  // Translate density into a friendly "txns/hour" number (12..120 typical).
+  const txnsPerHour = Math.round(12 + density * 110);
+  return { density: +density.toFixed(2), txnsPerHour, baseline: +baseline.toFixed(2) };
+}
+
+/**
+ * Compose the trigger explanation that justifies this offer "right now".
+ * Each signal carries a plain-language label + a weight 0..1 so the UI
+ * can show a "Why this offer" trail to the user (and the judges).
+ */
+export function composeSignals(args: {
+  merchant: NearbyMerchant;
+  context: CityContext;
+}): OfferSignal[] {
+  const { merchant, context } = args;
+  const signals: OfferSignal[] = [];
+
+  // 1) Weather
+  signals.push({
+    kind: "weather",
+    label: weatherLabel(context.condition, context.tempC),
+    detail: `${context.tempC}°C · ${context.condition}`,
+    weight:
+      context.condition === "rain" || context.condition === "snow" ? 0.95 :
+      context.condition === "cold" ? 0.7 :
+      context.condition === "sunny" ? 0.4 : 0.5,
+  });
+
+  // 2) Time-of-day (lunch / afternoon lull / evening rush)
+  const timeWeight =
+    context.hour >= 14 && context.hour < 16 ? 0.9 :   // afternoon lull
+    context.hour >= 11 && context.hour < 14 ? 0.65 :  // lunch
+    context.hour >= 17 && context.hour < 20 ? 0.6 :   // evening rush
+    0.35;
+  signals.push({
+    kind: "time",
+    label: timeLabel(context.hour, context.weekday),
+    detail: `${context.weekday} ${String(context.hour).padStart(2, "0")}:00 local`,
+    weight: timeWeight,
+  });
+
+  // 3) Payone transaction density (the key DSV signal)
+  const density = merchant.transactionDensity;
+  signals.push({
+    kind: "density",
+    label:
+      density < 0.25 ? "Quiet hour at merchant" :
+      density < 0.5 ? "Below-normal traffic" :
+      density < 0.75 ? "Normal traffic" :
+      "Busy — light promo only",
+    detail: `Payone density ${(density * 100).toFixed(0)}% of normal`,
+    // Lower density = stronger trigger
+    weight: +(1 - density).toFixed(2),
+  });
+
+  // 4) Distance / proximity
+  signals.push({
+    kind: "distance",
+    label:
+      merchant.distanceM <= 100 ? "Right next to you" :
+      merchant.distanceM <= 250 ? "A short walk away" :
+      "Within easy reach",
+    detail: `${merchant.distanceM}m from your location`,
+    weight:
+      merchant.distanceM <= 100 ? 0.95 :
+      merchant.distanceM <= 250 ? 0.7 :
+      0.45,
+  });
+
+  return signals;
+}
+
+function weatherLabel(c: WeatherCondition, tempC: number): string {
+  if (c === "rain") return "Rainy moment — people seek shelter";
+  if (c === "snow") return "Snowy outside — warm-drink mood";
+  if (c === "cold") return `Chilly ${tempC}°C — warm-drink mood`;
+  if (c === "sunny") return "Sunny — patio & cold-drink mood";
+  return "Mild weather — neutral demand";
+}
+
+function timeLabel(hour: number, weekday: string): string {
+  if (hour >= 14 && hour < 16) return `${weekday} afternoon lull`;
+  if (hour >= 11 && hour < 14) return `${weekday} lunch window`;
+  if (hour >= 17 && hour < 20) return `${weekday} evening rush`;
+  if (hour < 9) return `${weekday} early morning`;
+  return `${weekday} ${hour}:00`;
+}
+
 async function fetchNearbyMerchants(
   lat: number,
   lon: number,
   radiusM: number
-): Promise<{ merchants: NearbyMerchant[]; error?: string }> {
+): Promise<{ merchants: NearbyMerchant[]; error?: string; densitySignals: Record<string, { txnsPerHour: number; baseline: number }> }> {
   const query = `[out:json][timeout:8];(
     node["amenity"~"cafe|restaurant|fast_food|bakery|bar|pub|ice_cream"](around:${radiusM},${lat},${lon});
   );out body 30;`;
@@ -73,40 +193,52 @@ async function fetchNearbyMerchants(
       await logServerEvent("warn", `Overpass API responded ${r.status}`, {
         lat, lon, radiusM, status: r.status,
       });
-      return { merchants: [], error: `Overpass API responded ${r.status}` };
+      return { merchants: [], error: `Overpass API responded ${r.status}`, densitySignals: {} };
     }
     const j = await r.json();
     const elems: any[] = j.elements ?? [];
+    const nowD = new Date();
+    const hour = nowD.getHours();
+    const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][nowD.getDay()];
+    const densitySignals: Record<string, { txnsPerHour: number; baseline: number }> = {};
     const list: NearbyMerchant[] = elems
       .filter((e) => e.tags?.name)
       .map((e) => {
         const amenity = e.tags?.amenity ?? "cafe";
         const dist = distanceMeters(lat, lon, e.lat, e.lon);
+        const sim = simulatePayoneDensity(Number(e.id) || 0, hour, weekday);
+        densitySignals[String(e.id)] = { txnsPerHour: sim.txnsPerHour, baseline: sim.baseline };
         return {
           id: String(e.id),
           name: e.tags.name as string,
           category: CATEGORY_MAP[amenity] ?? amenity,
           distanceM: dist,
-          // pseudo-density derived from id hash for stable demo signal
-          transactionDensity: Math.max(0.1, Math.min(0.9, ((e.id % 100) / 100))),
+          transactionDensity: sim.density,
         };
       })
       .sort((a, b) => a.distanceM - b.distanceM)
       .slice(0, 8);
-    return { merchants: list };
+    return { merchants: list, densitySignals };
   } catch (e) {
     console.error("overpass fetch failed", e);
     await logServerEvent("error", "Overpass fetch threw", {
       error: e instanceof Error ? e.message : String(e),
       lat, lon, radiusM,
     });
-    return { merchants: [], error: e instanceof Error ? e.message : "Network error contacting OpenStreetMap" };
+    return { merchants: [], error: e instanceof Error ? e.message : "Network error contacting OpenStreetMap", densitySignals: {} };
   }
 }
 
 export const fetchLiveContext = createServerFn({ method: "POST" })
   .inputValidator((d: { lat: number; lon: number; radiusM?: number; privacyMode?: boolean }) => d)
-  .handler(async ({ data }): Promise<{ context: CityContext; resolvedCity: string; locality?: string; merchants: NearbyMerchant[]; merchantsError?: string }> => {
+  .handler(async ({ data }): Promise<{
+    context: CityContext;
+    resolvedCity: string;
+    locality?: string;
+    merchants: NearbyMerchant[];
+    merchantsError?: string;
+    densitySignals: Record<string, { txnsPerHour: number; baseline: number }>;
+  }> => {
     const { lat, lon, radiusM = 400, privacyMode = false } = data;
 
     // 1) Live weather (no API key needed)
@@ -197,5 +329,12 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
       // no-op storage; ensure no lat/lon in returned payload
     }
 
-    return { context, resolvedCity: city, locality, merchants, merchantsError: merchantsRes.error };
+    return {
+      context,
+      resolvedCity: city,
+      locality,
+      merchants,
+      merchantsError: merchantsRes.error,
+      densitySignals: merchantsRes.densitySignals,
+    };
   });
