@@ -610,6 +610,34 @@ export function LiveOffersExperience() {
     });
   }, [privacyMode]);
 
+  // Clear the server-side live-context cache and immediately re-run with the
+  // last coords so the next response comes from a fresh reverse-geocode +
+  // weather + Overpass call (no cache).
+  const handleClearGeocodeCache = useCallback(async () => {
+    if (clearingCache) return;
+    setClearingCache(true);
+    try {
+      const r = await clearGeocodeCache();
+      pushDebug({
+        kind: "refresh",
+        summary: `Geocode cache cleared (${r?.cleared ?? 0} entries)`,
+        cache: "bypass",
+      });
+      toast.success("Geocode cache cleared", {
+        description: `${r?.cleared ?? 0} entr${(r?.cleared ?? 0) === 1 ? "y" : "ies"} dropped. Re-fetching live context…`,
+      });
+      if (lastCoords) {
+        await runWithCoords(lastCoords.lat, lastCoords.lon);
+      }
+    } catch (e) {
+      toast.error("Could not clear cache", {
+        description: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setClearingCache(false);
+    }
+  }, [clearingCache, lastCoords, runWithCoords]);
+
   const isWorking =
     status.kind === "locating" ||
     status.kind === "fetching-context" ||
