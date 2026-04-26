@@ -12,6 +12,46 @@ import {
 } from "@/lib/context-types";
 import { generateOffer } from "@/server/generate-offer";
 import { fetchLiveContext } from "@/server/live-context";
+import { logEvent } from "@/server/log-event";
+import { z } from "zod";
+
+/* ===== Input validation schemas (defence in depth — also runs server-side via the offer fn) ===== */
+const merchantRuleSchema = z.object({
+  goal: z.string().trim().min(1, "Goal is required").max(120),
+  maxDiscountPct: z
+    .number({ invalid_type_error: "Max discount must be a number" })
+    .int("Max discount must be a whole number")
+    .min(5, "Discount must be at least 5%")
+    .max(40, "Discount cannot exceed 40%"),
+  itemHint: z.string().trim().max(120, "Item hint must be 120 characters or fewer").optional().or(z.literal("")),
+  toneHint: z.enum(["warm", "playful", "factual"]),
+});
+
+const placeSchema = z.object({
+  city: z.string().trim().min(1, "City is required").max(80, "City must be 80 characters or fewer"),
+  locality: z.string().trim().max(80, "Neighborhood must be 80 characters or fewer").optional().or(z.literal("")),
+});
+
+function fireAndForgetLog(
+  level: "info" | "warn" | "error",
+  source: string,
+  message: string,
+  details?: Record<string, unknown>
+) {
+  // Don't await — never block UI on telemetry. Swallow all errors.
+  try {
+    void logEvent({
+      data: {
+        source,
+        level,
+        message,
+        details,
+        route: typeof window !== "undefined" ? window.location.pathname : undefined,
+        userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
+      },
+    }).catch(() => {});
+  } catch { /* noop */ }
+}
 
 type SearchParams = {
   city?: string;
