@@ -75,6 +75,7 @@ export function LiveOffersExperience() {
   const [lastCoords, setLastCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [lastRunAt, setLastRunAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [floatingCollapsed, setFloatingCollapsed] = useState(false);
   const cancelRef = useRef(0);
 
   // Hydrate privacy mode + history from localStorage (client only)
@@ -322,7 +323,8 @@ export function LiveOffersExperience() {
           <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground shadow-card">
               <span className="h-2 w-2 rounded-full bg-success animate-pulse-ring" aria-hidden />
-              Live · uses your real location, weather & nearby cafés
+              <span className="hidden sm:inline">Live · uses your real location, weather & nearby cafés</span>
+              <span className="sm:hidden">Live · location + weather</span>
             </div>
             <h2 className="mt-3 font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
               {status.kind === "ready" || status.kind === "generating" || status.kind === "fetching-context"
@@ -333,24 +335,24 @@ export function LiveOffersExperience() {
               We detect your context — temperature, time of day, real cafés around you — and the AI writes a brand-new offer for each one. Cards pop up as they're ready.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             <button
               onClick={requestGeolocation}
               disabled={isWorking}
-              className="inline-flex items-center gap-2 rounded-lg bg-gradient-brand px-4 py-2 text-sm font-medium text-brand-foreground shadow-elevated transition hover:opacity-95 disabled:opacity-60"
+              className="col-span-2 inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-brand px-4 py-2.5 text-sm font-medium text-brand-foreground shadow-elevated transition hover:opacity-95 active:scale-[0.98] disabled:opacity-60 sm:col-span-1 sm:py-2"
             >
               {isWorking ? "Loading…" : "📍 Use my location"}
             </button>
             <button
               onClick={() => setShowMapPicker((v) => !v)}
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition hover:bg-secondary"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground transition hover:bg-secondary active:scale-[0.98] sm:py-2"
               aria-pressed={showMapPicker}
             >
               🗺️ {showMapPicker ? "Hide map" : "Pick on map"}
             </button>
             <button
               onClick={togglePrivacy}
-              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition ${
+              className={`inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition active:scale-[0.98] sm:py-2 ${
                 privacyMode
                   ? "border-success/40 bg-success/10 text-success hover:bg-success/15"
                   : "border-border bg-card text-foreground hover:bg-secondary"
@@ -358,11 +360,12 @@ export function LiveOffersExperience() {
               aria-pressed={privacyMode}
               title="Toggle anonymized live context"
             >
-              {privacyMode ? "🛡️ Anonymized: on" : "🛡️ Anonymized: off"}
+              <span className="sm:hidden">🛡️ {privacyMode ? "On" : "Off"}</span>
+              <span className="hidden sm:inline">{privacyMode ? "🛡️ Anonymized: on" : "🛡️ Anonymized: off"}</span>
             </button>
             <Link
               to="/demo"
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition hover:bg-secondary"
+              className="col-span-2 inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground transition hover:bg-secondary active:scale-[0.98] sm:col-span-1 sm:py-2"
             >
               Full demo →
             </Link>
@@ -370,7 +373,7 @@ export function LiveOffersExperience() {
         </div>
 
         {/* Status / context strip */}
-        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-6 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
           <StatusCard
             label="Status"
             value={
@@ -401,11 +404,12 @@ export function LiveOffersExperience() {
 
         {/* Auto-refresh + privacy explainer strip */}
         {(lastRunAt || privacyMode) && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-2 text-[11px] text-muted-foreground">
+          <div className="mt-4 flex flex-col gap-2 rounded-xl border border-border bg-card/80 px-3 py-2 text-[11px] text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
             <div className="flex items-center gap-2">
               <span className="inline-flex h-2 w-2 rounded-full bg-success animate-pulse-ring" aria-hidden />
               <span>
-                Auto-refresh every 10 min
+                <span className="hidden sm:inline">Auto-refresh every 10 min</span>
+                <span className="sm:hidden">Auto-refresh 10 min</span>
                 {nextRefreshInMs !== null && (
                   <>
                     {" · next in "}
@@ -416,7 +420,8 @@ export function LiveOffersExperience() {
             </div>
             {privacyMode && (
               <span className="text-success">
-                🛡️ Anonymized · only weather, time & nearby café names are used. No coordinates returned.
+                <span className="hidden sm:inline">🛡️ Anonymized · only weather, time & nearby café names are used. No coordinates returned.</span>
+                <span className="sm:hidden">🛡️ Anonymized mode active</span>
               </span>
             )}
           </div>
@@ -555,18 +560,41 @@ export function LiveOffersExperience() {
 
       {/* Floating popup stack (bottom-right) */}
       <div
-        className="pointer-events-none fixed bottom-4 right-4 z-40 flex w-[min(92vw,360px)] flex-col gap-3 sm:bottom-6 sm:right-6"
+        className="pointer-events-none fixed inset-x-3 bottom-3 z-40 flex flex-col gap-2 sm:inset-x-auto sm:bottom-6 sm:right-6 sm:w-[360px] sm:gap-3"
         aria-live="polite"
       >
-        {visibleOffers.slice(0, 3).map((o, i) => (
-          <FloatingOffer
-            key={`float-${o.id}`}
-            liveOffer={o}
-            context={context}
-            stackIndex={i}
-            onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
-          />
-        ))}
+        {visibleOffers.length > 0 && (
+          <>
+            {/* Compact toggle: lets users hide popups on small screens so they don't cover content */}
+            <div className="pointer-events-auto flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setFloatingCollapsed((v) => !v)}
+                className="rounded-full border border-border bg-card/95 px-3 py-1 text-[11px] font-medium text-muted-foreground shadow-card backdrop-blur-md hover:text-foreground"
+                aria-expanded={!floatingCollapsed}
+              >
+                {floatingCollapsed
+                  ? `Show ${Math.min(visibleOffers.length, 3)} live offer${visibleOffers.length === 1 ? "" : "s"} ↑`
+                  : "Hide popups ↓"}
+              </button>
+            </div>
+            {!floatingCollapsed &&
+              visibleOffers.slice(0, 3).map((o, i) => (
+                <div
+                  key={`float-${o.id}`}
+                  // On mobile, show only the first popup to keep the screen usable
+                  className={i > 0 ? "hidden sm:block" : undefined}
+                >
+                  <FloatingOffer
+                    liveOffer={o}
+                    context={context}
+                    stackIndex={i}
+                    onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
+                  />
+                </div>
+              ))}
+          </>
+        )}
       </div>
     </section>
   );
@@ -643,7 +671,7 @@ function OfferCard({
         <span>· {merchant.distanceM}m</span>
         <span>· valid {offer.validForMinutes} min</span>
       </div>
-      <div className="mt-4 flex items-center justify-between gap-3">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <div className="text-sm">
           <span className="font-display text-base font-semibold text-foreground">€{offer.priceAfter.toFixed(2)}</span>
           <span className="ml-2 text-xs text-muted-foreground line-through">€{offer.priceBefore.toFixed(2)}</span>
@@ -651,7 +679,7 @@ function OfferCard({
         <div className="flex items-center gap-2">
           <button
             onClick={onSave}
-            className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+            className="rounded-md border border-border bg-background px-3 py-2 text-xs font-medium text-foreground hover:bg-secondary active:scale-[0.98]"
             title="Save to wallet"
           >
             👛 Save
@@ -661,7 +689,7 @@ function OfferCard({
               onClaim();
               onDismiss();
             }}
-            className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95"
+            className="rounded-md bg-gradient-brand px-3.5 py-2 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95 active:scale-[0.98]"
           >
             {offer.cta || "Claim"}
           </button>
@@ -691,13 +719,13 @@ function HistoryRow({
           {item.city ? ` · ${item.city}` : ""}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
         <span className="text-[11px] text-muted-foreground">
           {when.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
         </span>
         <button
           onClick={onReclaim}
-          className="rounded-md bg-gradient-brand px-2.5 py-1 text-[11px] font-semibold text-brand-foreground shadow-elevated"
+          className="rounded-md bg-gradient-brand px-3 py-1.5 text-[11px] font-semibold text-brand-foreground shadow-elevated active:scale-[0.98]"
         >
           Re-claim
         </button>
