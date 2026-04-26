@@ -1247,6 +1247,16 @@ function Merchant() {
                       ✕ Mark dismissed
                     </button>
                     <button
+                      onClick={shareCurrentOffer}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs hover:bg-secondary/60"
+                      aria-label="Share this offer"
+                    >
+                      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M4 12v7a1 1 0 001 1h14a1 1 0 001-1v-7M16 6l-4-4-4 4M12 2v14" strokeLinecap="round" strokeLinejoin="round" />
+                      </svg>
+                      {offerShared ? "✓ Shared" : "Share"}
+                    </button>
+                    <button
                       onClick={exportOfferPdf}
                       disabled={exportingPdf}
                       aria-busy={exportingPdf}
