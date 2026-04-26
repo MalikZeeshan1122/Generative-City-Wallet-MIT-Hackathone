@@ -45,7 +45,7 @@ export const logEvent = createServerFn({ method: "POST" })
         source,
         level: data.level,
         message,
-        details,
+        details: details as never,
         route,
         user_agent: userAgent,
       });
