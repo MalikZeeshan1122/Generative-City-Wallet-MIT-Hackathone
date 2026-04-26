@@ -10,7 +10,7 @@ import {
   type MerchantRule,
 } from "@/lib/context-types";
 import { generateOffer } from "@/server/generate-offer";
-import { fetchLiveContext } from "@/server/live-context";
+import { fetchLiveContext } from "../server/live-context";
 
 export const Route = createFileRoute("/demo")({
   head: () => ({
