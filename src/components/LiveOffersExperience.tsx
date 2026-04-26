@@ -719,13 +719,13 @@ function HistoryRow({
           {item.city ? ` · ${item.city}` : ""}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-3">
+      <div className="flex shrink-0 items-center justify-between gap-3 sm:justify-end">
         <span className="text-[11px] text-muted-foreground">
           {when.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
         </span>
         <button
           onClick={onReclaim}
-          className="rounded-md bg-gradient-brand px-2.5 py-1 text-[11px] font-semibold text-brand-foreground shadow-elevated"
+          className="rounded-md bg-gradient-brand px-3 py-1.5 text-[11px] font-semibold text-brand-foreground shadow-elevated active:scale-[0.98]"
         >
           Re-claim
         </button>
