@@ -195,6 +195,17 @@ function buildGeoDebugInfo(extra: { locError?: string; iframeReason?: string | n
   return lines.join("\n");
 }
 
+function Stat({ label, value, tone }: { label: string; value: string; tone?: "success" }) {
+  return (
+    <div className="rounded-lg border border-border bg-background p-2">
+      <p className="text-[9px] uppercase tracking-widest text-muted-foreground">{label}</p>
+      <p className={`mt-0.5 text-base font-semibold ${tone === "success" ? "text-success" : "text-foreground"}`}>
+        {value}
+      </p>
+    </div>
+  );
+}
+
 function Demo() {
   const [ctx, setCtx] = useState<CityContext>(STUTTGART_DEFAULT);
   const [rule] = useState<MerchantRule>(DEFAULT_MERCHANT_RULE);
@@ -1066,17 +1077,6 @@ function Select({ label, value, onChange, options }: { label: string; value: str
 
 function Tag({ children }: { children: React.ReactNode }) {
   return <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-xs">{children}</span>;
-}
-
-function Stat({ label, value, tone }: { label: string; value: string; tone?: "success" }) {
-  return (
-    <div className="rounded-lg border border-border bg-background p-2">
-      <p className="text-[9px] uppercase tracking-widest text-muted-foreground">{label}</p>
-      <p className={`mt-0.5 text-base font-semibold ${tone === "success" ? "text-success" : "text-foreground"}`}>
-        {value}
-      </p>
-    </div>
-  );
 }
 
 function FlowStep({ done, active, children }: { done: boolean; active?: boolean; children: React.ReactNode }) {
