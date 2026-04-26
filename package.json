@@ -12,7 +12,8 @@
     "format": "prettier --write .",
     "typecheck": "tsc --noEmit",
     "test:ssr": "bun run tests/demo.ssr.test.tsx",
-    "ci": "bun run typecheck && bun run lint && bun run test:ssr && bun run build"
+    "test:consent": "bun run tests/consent-gating.test.ts",
+    "ci": "bun run typecheck && bun run lint && bun run test:ssr && bun run test:consent && bun run build"
   },
   "dependencies": {
     "@cloudflare/vite-plugin": "^1.25.5",
