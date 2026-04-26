@@ -334,6 +334,25 @@ export function LiveOffersExperience() {
             >
               {isWorking ? "Loading…" : "📍 Use my location"}
             </button>
+            <button
+              onClick={() => setShowMapPicker((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition hover:bg-secondary"
+              aria-pressed={showMapPicker}
+            >
+              🗺️ {showMapPicker ? "Hide map" : "Pick on map"}
+            </button>
+            <button
+              onClick={togglePrivacy}
+              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition ${
+                privacyMode
+                  ? "border-success/40 bg-success/10 text-success hover:bg-success/15"
+                  : "border-border bg-card text-foreground hover:bg-secondary"
+              }`}
+              aria-pressed={privacyMode}
+              title="Toggle anonymized live context"
+            >
+              {privacyMode ? "🛡️ Anonymized: on" : "🛡️ Anonymized: off"}
+            </button>
             <Link
               to="/demo"
               className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition hover:bg-secondary"
@@ -373,11 +392,58 @@ export function LiveOffersExperience() {
           />
         </div>
 
+        {/* Auto-refresh + privacy explainer strip */}
+        {(lastRunAt || privacyMode) && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-2 text-[11px] text-muted-foreground">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-2 w-2 rounded-full bg-success animate-pulse-ring" aria-hidden />
+              <span>
+                Auto-refresh every 10 min
+                {nextRefreshInMs !== null && (
+                  <>
+                    {" · next in "}
+                    <span className="font-mono text-foreground">{formatCountdown(nextRefreshInMs)}</span>
+                  </>
+                )}
+              </span>
+            </div>
+            {privacyMode && (
+              <span className="text-success">
+                🛡️ Anonymized · only weather, time & nearby café names are used. No coordinates returned.
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Map-based picker (fallback / always-available) */}
+        {showMapPicker && (
+          <div className="mt-6 rounded-xl border border-border bg-card p-4 shadow-card">
+            <div className="mb-3 flex items-center justify-between">
+              <p className="font-display text-sm font-semibold">Pick a location on the map</p>
+              <button
+                onClick={() => setShowMapPicker(false)}
+                className="rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground hover:bg-secondary"
+              >
+                Close
+              </button>
+            </div>
+            <WorldMapPicker
+              initial={lastCoords}
+              onPick={({ lat, lon, label }) => {
+                setShowMapPicker(false);
+                runWithCoords(lat, lon, label);
+              }}
+            />
+          </div>
+        )}
+
         {/* Denied / error fallback: city picker */}
         {(status.kind === "denied" || status.kind === "error") && (
           <div className="mt-6 rounded-xl border border-border bg-card p-5 shadow-card">
             <p className="text-sm text-foreground">{(status as any).reason}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Pick a city to generate live offers there:</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Pick a city below — or click anywhere on the world map to drop a pin.
+            </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {QUICK_CITIES.map((c) => (
                 <button
@@ -388,6 +454,18 @@ export function LiveOffersExperience() {
                   {c.emoji} {c.label}
                 </button>
               ))}
+              <button
+                onClick={() => setShowMapPicker(true)}
+                className="rounded-full border border-brand/40 bg-brand-soft px-3 py-1.5 text-xs font-medium text-brand hover:opacity-90"
+              >
+                🗺️ Open world map
+              </button>
+            </div>
+            <div className="mt-4">
+              <WorldMapPicker
+                initial={lastCoords}
+                onPick={({ lat, lon, label }) => runWithCoords(lat, lon, label)}
+              />
             </div>
           </div>
         )}
@@ -409,11 +487,63 @@ export function LiveOffersExperience() {
                   liveOffer={o}
                   context={context}
                   onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
+                  onClaim={() => handleClaim(o)}
+                  onSave={() => handleSaveToWallet(o)}
                 />
               ))}
             </div>
           )}
         </div>
+
+        {/* Privacy explainer (always visible — short) */}
+        <details className="mt-6 rounded-xl border border-border bg-card/60 p-4 text-xs text-muted-foreground">
+          <summary className="cursor-pointer font-display text-sm font-semibold text-foreground">
+            What data is used? 🔍
+          </summary>
+          <div className="mt-3 space-y-2">
+            <p>
+              <strong className="text-foreground">Always used:</strong> approximate coordinates (sent once to fetch weather + nearby café names from public APIs), the current weather and local time, and the names of public places near you from OpenStreetMap.
+            </p>
+            <p>
+              <strong className="text-foreground">Never used:</strong> your name, contacts, payment info, or browsing history. We don't store your coordinates server-side.
+            </p>
+            <p>
+              <strong className="text-foreground">Anonymized mode:</strong> when on, your coordinates are not echoed back in any response payload and only the resolved city name + weather are kept in memory for the AI prompt. Saved offers and history live only on this device.
+            </p>
+          </div>
+        </details>
+
+        {/* Offer history */}
+        {history.length > 0 && (
+          <div className="mt-8 rounded-xl border border-border bg-card p-5 shadow-card">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="font-display text-xs font-semibold uppercase tracking-widest text-brand">History</p>
+                <h3 className="mt-1 font-display text-lg font-semibold">Previously generated offers</h3>
+              </div>
+              <Link
+                to="/wallet"
+                className="rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+              >
+                View wallet →
+              </Link>
+            </div>
+            <ul className="mt-4 divide-y divide-border">
+              {history.slice(0, 8).map((h) => (
+                <HistoryRow
+                  key={h.id}
+                  item={h}
+                  onReclaim={() => {
+                    addToWallet(h);
+                    toast.success(`Re-claimed · ${h.merchant.name}`, {
+                      description: "Saved to wallet again.",
+                    });
+                  }}
+                />
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       {/* Floating popup stack (bottom-right) */}
