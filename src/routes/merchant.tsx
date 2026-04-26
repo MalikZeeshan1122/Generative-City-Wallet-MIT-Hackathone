@@ -1809,17 +1809,25 @@ function ContextCard({
             <input
               value={cityDraft}
               onChange={(e) => setCityDraft(e.target.value)}
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              maxLength={80}
+              aria-invalid={!!placeErrors.city}
+              aria-describedby={placeErrors.city ? "city-error" : undefined}
+              className={`w-full rounded-md border bg-background px-3 py-2 text-sm ${placeErrors.city ? "border-destructive" : "border-border"}`}
               placeholder="e.g. Stuttgart"
             />
+            {placeErrors.city && <p id="city-error" role="alert" className="mt-1 text-[11px] text-destructive">{placeErrors.city}</p>}
           </Field>
           <Field label="Neighborhood (optional)">
             <input
               value={localityDraft}
               onChange={(e) => setLocalityDraft(e.target.value)}
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              maxLength={80}
+              aria-invalid={!!placeErrors.locality}
+              aria-describedby={placeErrors.locality ? "loc-error" : undefined}
+              className={`w-full rounded-md border bg-background px-3 py-2 text-sm ${placeErrors.locality ? "border-destructive" : "border-border"}`}
               placeholder="e.g. Mitte"
             />
+            {placeErrors.locality && <p id="loc-error" role="alert" className="mt-1 text-[11px] text-destructive">{placeErrors.locality}</p>}
           </Field>
           <div className="flex gap-2">
             <button onClick={onApply} className="flex-1 rounded-lg bg-gradient-brand px-3 py-2 text-sm font-semibold text-brand-foreground">Apply &amp; regenerate</button>
