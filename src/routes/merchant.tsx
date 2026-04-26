@@ -472,6 +472,180 @@ function Merchant() {
     }
   }
 
+  /* ===== Recovery from invalid share link ===== */
+  function recoverToLiveFlow() {
+    setShareLinkError("");
+    // Clean URL params client-side without a full reload
+    if (typeof window !== "undefined") {
+      window.history.replaceState({}, "", "/merchant");
+    }
+    log("ok", "Recovered to live flow · invalid share params discarded.");
+  }
+
+  /* ===== PDF export of the current offer ===== */
+  function exportOfferPdf() {
+    if (!offer) {
+      log("warn", "No offer available to export yet.");
+      return;
+    }
+    setExportingPdf(true);
+    try {
+      const doc = new jsPDF({ unit: "pt", format: "a4" });
+      const pageW = doc.internal.pageSize.getWidth();
+      const margin = 48;
+      let y = margin;
+
+      // Header bar
+      doc.setFillColor(63, 81, 181); // indigo-ish
+      doc.rect(0, 0, pageW, 70, "F");
+      doc.setTextColor(255, 255, 255);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(18);
+      doc.text("City Wallet · Offer Receipt", margin, 32);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.text(`Generated ${new Date().toLocaleString()}`, margin, 52);
+
+      y = 110;
+      doc.setTextColor(20, 20, 30);
+
+      // Merchant block
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(14);
+      doc.text(`${ctx.nearbyMerchant.name}`, margin, y);
+      y += 18;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(90, 90, 100);
+      doc.text(
+        `${ctx.nearbyMerchant.category} · ${ctx.city}${ctx.locality ? " · " + ctx.locality : ""} · ${formatDistance(ctx.nearbyMerchant.distanceM)} (${formatWalkTime(ctx.nearbyMerchant.distanceM)})`,
+        margin,
+        y
+      );
+      y += 28;
+
+      // Offer headline
+      doc.setTextColor(20, 20, 30);
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(16);
+      const headlineLines = doc.splitTextToSize(`${offer.emoji}  ${offer.headline}`, pageW - margin * 2);
+      doc.text(headlineLines, margin, y);
+      y += headlineLines.length * 20 + 6;
+
+      // Body
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      doc.setTextColor(60, 60, 70);
+      const bodyLines = doc.splitTextToSize(offer.body, pageW - margin * 2);
+      doc.text(bodyLines, margin, y);
+      y += bodyLines.length * 15 + 18;
+
+      // Discount + price
+      doc.setDrawColor(220, 220, 230);
+      doc.setLineWidth(0.5);
+      doc.line(margin, y, pageW - margin, y);
+      y += 22;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(13);
+      doc.setTextColor(20, 130, 90);
+      doc.text(`-${offer.discountPct}%`, margin, y);
+      doc.setTextColor(20, 20, 30);
+      doc.text(`${offer.itemName}`, margin + 60, y);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(11);
+      doc.setTextColor(90, 90, 100);
+      doc.text(`EUR ${offer.priceBefore.toFixed(2)} -> EUR ${offer.priceAfter.toFixed(2)}`, pageW - margin, y, { align: "right" });
+      y += 18;
+      doc.text(`Valid for ${offer.validForMinutes} minutes · Tone: ${offer.tone}`, margin, y);
+      y += 26;
+
+      // Why now
+      doc.setFillColor(245, 246, 250);
+      const reasonLines = doc.splitTextToSize(offer.reason, pageW - margin * 2 - 20);
+      const reasonH = reasonLines.length * 14 + 26;
+      doc.roundedRect(margin, y, pageW - margin * 2, reasonH, 6, 6, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9);
+      doc.setTextColor(63, 81, 181);
+      doc.text("WHY NOW", margin + 12, y + 16);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(60, 60, 70);
+      doc.text(reasonLines, margin + 12, y + 32);
+      y += reasonH + 24;
+
+      // Context summary
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.setTextColor(20, 20, 30);
+      doc.text("Context summary", margin, y);
+      y += 16;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(60, 60, 70);
+      const ctxRows: [string, string][] = [
+        ["City", ctx.city],
+        ["Neighborhood", ctx.locality ?? "—"],
+        ["Weather", `${ctx.tempC}°C · ${ctx.condition}`],
+        ["When", `${ctx.weekday} ${String(ctx.hour).padStart(2, "0")}:00`],
+        ["User intent", ctx.userIntent],
+        ["Transaction density", `${Math.round(ctx.nearbyMerchant.transactionDensity * 100)}%`],
+        ["Walking distance", `${formatDistance(ctx.nearbyMerchant.distanceM)} (${formatWalkTime(ctx.nearbyMerchant.distanceM)})`],
+        ["Privacy mode", privacyMode ? "On (coords discarded)" : "Off"],
+        ["Offer source", offerSource || "n/a"],
+      ];
+      for (const [k, v] of ctxRows) {
+        doc.setFont("helvetica", "bold");
+        doc.text(k, margin, y);
+        doc.setFont("helvetica", "normal");
+        doc.text(String(v), margin + 140, y);
+        y += 14;
+      }
+      y += 12;
+
+      // Merchant rules
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(12);
+      doc.setTextColor(20, 20, 30);
+      doc.text("Merchant rules applied", margin, y);
+      y += 16;
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(10);
+      doc.setTextColor(60, 60, 70);
+      const ruleRows: [string, string][] = [
+        ["Goal", goal],
+        ["Max discount", `${maxDiscount}%`],
+        ["Item hint", item || "—"],
+        ["Tone hint", tone],
+      ];
+      for (const [k, v] of ruleRows) {
+        doc.setFont("helvetica", "bold");
+        doc.text(k, margin, y);
+        doc.setFont("helvetica", "normal");
+        doc.text(String(v), margin + 140, y);
+        y += 14;
+      }
+
+      // Footer
+      doc.setFontSize(8);
+      doc.setTextColor(140, 140, 150);
+      doc.text(
+        "City Wallet · MIT Hackathon · Powered by DSV-Gruppe (Deutscher Sparkassenverlag)",
+        pageW / 2,
+        doc.internal.pageSize.getHeight() - 24,
+        { align: "center" }
+      );
+
+      const slug = ctx.nearbyMerchant.name.replace(/[^a-z0-9]+/gi, "-").toLowerCase().replace(/^-|-$/g, "");
+      doc.save(`city-wallet-offer-${slug || "receipt"}.pdf`);
+      log("ok", "Offer receipt exported as PDF.");
+    } catch (e: any) {
+      log("error", `PDF export failed: ${e?.message ?? "unknown error"}`);
+    } finally {
+      setExportingPdf(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />
