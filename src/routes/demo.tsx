@@ -219,6 +219,11 @@ function Demo() {
   const [backoffRemaining, setBackoffRemaining] = useState(0);
   const [contextCacheHit, setContextCacheHit] = useState(false);
   const [debugCopied, setDebugCopied] = useState(false);
+  const [debugShared, setDebugShared] = useState(false);
+  const [cacheCleared, setCacheCleared] = useState(false);
+  const [cacheTick, setCacheTick] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [currentCoords, setCurrentCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
   const lastPickRef = useRef<SavedCity | null>(null);
 
@@ -226,6 +231,28 @@ function Demo() {
     setEmbedded(isInIframe());
     setIframeReason(getIframePermissionsReason());
   }, []);
+
+  // Subscribe to cache stat changes
+  useEffect(() => {
+    const fn = () => setCacheTick((t) => t + 1);
+    cacheListeners.add(fn);
+    return () => { cacheListeners.delete(fn); };
+  }, []);
+
+  // Tick once a second so the TTL countdown updates live
+  useEffect(() => {
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const cacheTtlSecondsLeft = useMemo(() => {
+    if (!currentCoords) return null;
+    const exp = getCacheEntryExpiry(currentCoords.lat, currentCoords.lon);
+    if (!exp) return null;
+    return Math.max(0, Math.ceil((exp - nowTick) / 1000));
+    // cacheTick triggers re-eval after clear/refresh
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentCoords, nowTick, cacheTick]);
 
   const compositeState = useMemo(() => describeState(ctx), [ctx]);
 
