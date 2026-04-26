@@ -606,6 +606,13 @@ function Demo() {
                         Open in new tab
                       </a>
                       <button
+                        onClick={copyDebugInfo}
+                        className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
+                        title="Copy browser & iframe permission details to share when reporting an issue"
+                      >
+                        {debugCopied ? "Copied ✓" : "Copy debug info"}
+                      </button>
+                      <button
                         onClick={() => setShowBlockedPanel(false)}
                         className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-secondary"
                       >
