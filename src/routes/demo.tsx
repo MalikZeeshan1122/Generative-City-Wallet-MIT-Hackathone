@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
 import { PhoneFrame } from "@/routes/index";
 import {
@@ -35,9 +35,60 @@ const QUICK_CITIES: { label: string; lat: number; lon: number }[] = [
   { label: "Frankfurt", lat: 50.1109, lon: 8.6821 },
 ];
 
+const LAST_CITY_KEY = "citywallet:lastCity:v1";
+
+type SavedCity = { label: string; lat: number; lon: number };
+
+function loadSavedCity(): SavedCity | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(LAST_CITY_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed.label === "string" &&
+      typeof parsed.lat === "number" &&
+      typeof parsed.lon === "number"
+    ) {
+      return parsed as SavedCity;
+    }
+  } catch {}
+  return null;
+}
+
+function persistCity(c: SavedCity) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(LAST_CITY_KEY, JSON.stringify(c)); } catch {}
+}
+
+function timeoutPromise<T>(p: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`Timed out after ${ms}ms`)), ms);
+    p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+  });
+}
+
+function sleep(ms: number) { return new Promise((r) => setTimeout(r, ms)); }
+
 function isInIframe() {
   if (typeof window === "undefined") return false;
   try { return window.self !== window.top; } catch { return true; }
+}
+
+function getIframePermissionsReason(): string | null {
+  if (typeof window === "undefined") return null;
+  if (!isInIframe()) return null;
+  try {
+    const frame = window.frameElement as HTMLIFrameElement | null;
+    if (frame) {
+      const allow = frame.getAttribute("allow") || "";
+      if (!/geolocation/i.test(allow)) {
+        return "The parent page's <iframe> tag does not include `allow=\"geolocation\"`, so the browser blocks navigator.geolocation here.";
+      }
+    }
+  } catch {}
+  return "This page is running inside an <iframe>. Browsers (and Permissions-Policy) often block geolocation in framed contexts unless the parent page explicitly allows it.";
 }
 
 function Demo() {
@@ -51,28 +102,70 @@ function Demo() {
   const [locError, setLocError] = useState<string>("");
   const [liveBadge, setLiveBadge] = useState<string>("");
   const [embedded, setEmbedded] = useState(false);
+  const [iframeReason, setIframeReason] = useState<string | null>(null);
+  const [showBlockedPanel, setShowBlockedPanel] = useState(false);
+  const [searchQ, setSearchQ] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [searchResults, setSearchResults] = useState<{ label: string; lat: number; lon: number }[]>([]);
+  const [genError, setGenError] = useState<string>("");
+  const [retryAttempt, setRetryAttempt] = useState(0);
+  const [shareCopied, setShareCopied] = useState(false);
+  const lastPickRef = useRef<SavedCity | null>(null);
 
-  useEffect(() => { setEmbedded(isInIframe()); }, []);
+  useEffect(() => {
+    setEmbedded(isInIframe());
+    setIframeReason(getIframePermissionsReason());
+  }, []);
 
   const compositeState = useMemo(() => describeState(ctx), [ctx]);
 
-  async function regenerate(next: CityContext = ctx) {
+  async function regenerate(next: CityContext = ctx, opts: { withRetry?: boolean } = {}) {
     setLoading(true);
     setStage("idle");
-    try {
-      const res = await generateOffer({ data: { context: next, rule } });
-      setOffer(res.offer);
-      setSource(res.source);
-      setStage("notification");
-    } finally {
-      setLoading(false);
+    setGenError("");
+    const maxAttempts = opts.withRetry ? 4 : 1;
+    let attempt = 0;
+    let lastErr: unknown = null;
+    while (attempt < maxAttempts) {
+      attempt += 1;
+      setRetryAttempt(attempt);
+      try {
+        const res = await timeoutPromise(
+          generateOffer({ data: { context: next, rule } }),
+          12000
+        );
+        setOffer(res.offer);
+        setSource(res.source);
+        setStage("notification");
+        setGenError("");
+        setLoading(false);
+        setRetryAttempt(0);
+        return;
+      } catch (e) {
+        lastErr = e;
+        if (attempt < maxAttempts) {
+          const backoff = Math.min(8000, 600 * 2 ** (attempt - 1));
+          await sleep(backoff);
+        }
+      }
     }
+    setLoading(false);
+    setRetryAttempt(0);
+    const msg = lastErr instanceof Error ? lastErr.message : "Offer generation failed.";
+    setGenError(msg);
+  }
+
+  function retryGeneration() {
+    void regenerate(ctx, { withRetry: true });
   }
 
   async function useMyLocation() {
     setLocError("");
+    setShowBlockedPanel(false);
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       setLocError("Geolocation is not available in this browser.");
+      setShowBlockedPanel(true);
       return;
     }
     setLocating(true);
@@ -83,6 +176,9 @@ function Demo() {
           const res = await fetchLiveContext({ data: { lat: latitude, lon: longitude } });
           setCtx(res.context);
           setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
+          const pick: SavedCity = { label: res.resolvedCity, lat: latitude, lon: longitude };
+          lastPickRef.current = pick;
+          persistCity(pick);
           await regenerate(res.context);
         } catch (e: any) {
           setLocError(e?.message ?? "Failed to fetch live context.");
@@ -104,6 +200,7 @@ function Demo() {
           msg = "Location lookup timed out. Try again or pick a city below.";
         }
         setLocError(msg);
+        setShowBlockedPanel(true);
       },
       { enableHighAccuracy: false, timeout: 10000, maximumAge: 60_000 }
     );
@@ -116,6 +213,17 @@ function Demo() {
       const res = await fetchLiveContext({ data: { lat: city.lat, lon: city.lon } });
       setCtx(res.context);
       setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
+      const pick: SavedCity = { label: city.label, lat: city.lat, lon: city.lon };
+      lastPickRef.current = pick;
+      persistCity(pick);
+      // sync URL so the link is shareable
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set("lat", String(city.lat));
+        url.searchParams.set("lon", String(city.lon));
+        url.searchParams.set("city", city.label);
+        window.history.replaceState({}, "", url.toString());
+      } catch {}
       await regenerate(res.context);
     } catch (e: any) {
       setLocError(e?.message ?? "Failed to fetch live context.");
@@ -124,10 +232,91 @@ function Demo() {
     }
   }
 
+  // Bootstrap: prefer ?lat=&lon= URL params, then localStorage saved city, else Stuttgart.
   useEffect(() => {
-    regenerate(STUTTGART_DEFAULT);
+    let cancelled = false;
+    async function boot() {
+      try {
+        if (typeof window !== "undefined") {
+          const params = new URLSearchParams(window.location.search);
+          const lat = parseFloat(params.get("lat") ?? "");
+          const lon = parseFloat(params.get("lon") ?? "");
+          const label = params.get("city") || "Shared location";
+          if (Number.isFinite(lat) && Number.isFinite(lon)) {
+            if (cancelled) return;
+            await useCity({ label, lat, lon });
+            return;
+          }
+          const saved = loadSavedCity();
+          if (saved) {
+            if (cancelled) return;
+            await useCity(saved);
+            return;
+          }
+        }
+        if (!cancelled) await regenerate(STUTTGART_DEFAULT);
+      } catch {
+        if (!cancelled) await regenerate(STUTTGART_DEFAULT);
+      }
+    }
+    void boot();
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function searchPlaces(q: string) {
+    setSearchError("");
+    if (!q.trim()) { setSearchResults([]); return; }
+    setSearching(true);
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=5&addressdetails=1`;
+      const r = await fetch(url, { headers: { "Accept": "application/json" } });
+      if (!r.ok) throw new Error(`Search failed (${r.status})`);
+      const j: any[] = await r.json();
+      setSearchResults(
+        (j ?? []).map((item: any) => ({
+          label: item.display_name as string,
+          lat: parseFloat(item.lat),
+          lon: parseFloat(item.lon),
+        })).filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lon))
+      );
+    } catch (e: any) {
+      setSearchError(e?.message ?? "Search failed");
+    } finally {
+      setSearching(false);
+    }
+  }
+
+  async function shareDemoLink() {
+    if (typeof window === "undefined") return;
+    const pick = lastPickRef.current;
+    const url = new URL(window.location.origin + "/demo");
+    if (pick) {
+      url.searchParams.set("lat", String(pick.lat));
+      url.searchParams.set("lon", String(pick.lon));
+      url.searchParams.set("city", pick.label);
+    } else {
+      // fall back to current ctx city if available
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("lat") && params.get("lon")) {
+        url.search = params.toString();
+      }
+    }
+    const link = url.toString();
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "City Wallet — Live demo", text: "See the same offer I just generated:", url: link });
+        return;
+      }
+    } catch {}
+    try {
+      await navigator.clipboard.writeText(link);
+      setShareCopied(true);
+      setTimeout(() => setShareCopied(false), 2000);
+    } catch {
+      window.prompt("Copy this link:", link);
+    }
+  }
 
   function update<K extends keyof CityContext>(k: K, v: CityContext[K]) {
     const next = { ...ctx, [k]: v };
