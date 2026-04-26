@@ -885,10 +885,31 @@ function Demo() {
                     </p>
                   </div>
                 )}
-                {contextCacheHit && !loading && (
-                  <p className="mb-2 text-[10px] uppercase tracking-widest text-success">
-                    Live context · cached (fast)
-                  </p>
+                {!loading && (contextCacheHit || cacheTtlSecondsLeft !== null) && (
+                  <div className="mb-2 flex flex-wrap items-center gap-2">
+                    {contextCacheHit && (
+                      <span className="text-[10px] uppercase tracking-widest text-success">
+                        Live context · cached (fast)
+                      </span>
+                    )}
+                    {cacheTtlSecondsLeft !== null && cacheTtlSecondsLeft > 0 && (
+                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        TTL {cacheTtlSecondsLeft}s
+                      </span>
+                    )}
+                    {cacheTtlSecondsLeft === 0 && (
+                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                        TTL expired
+                      </span>
+                    )}
+                    <button
+                      onClick={handleClearCache}
+                      className="rounded-md border border-border bg-background px-2 py-0.5 text-[10px] font-medium text-foreground hover:bg-secondary"
+                      title="Clear the per-city live context cache to force fresh weather + merchant data"
+                    >
+                      {cacheCleared ? "Cleared ✓" : "Clear cache"}
+                    </button>
+                  </div>
                 )}
                 {offer ? (
                   <div className="space-y-3">
