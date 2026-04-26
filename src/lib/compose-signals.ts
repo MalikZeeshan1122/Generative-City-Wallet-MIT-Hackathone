@@ -74,6 +74,26 @@ export function composeSignalsClient(args: {
     });
   }
 
+  // Final chip: which consent inputs were active for THIS card. This makes
+  // the wiring transparent in the UI — judges can flip a switch and watch
+  // the chip drop the corresponding label on the next card.
+  const activeInputs: string[] = [];
+  if (allowLocation) activeInputs.push("location");
+  if (allowWeather) activeInputs.push("weather");
+  if (allowMovement) activeInputs.push("movement");
+  signals.push({
+    kind: "intent",
+    label:
+      activeInputs.length === 0
+        ? "No consent — generic prompt"
+        : `Inputs: ${activeInputs.join(" + ")}`,
+    detail:
+      activeInputs.length === 0
+        ? "All signals withdrawn — offer is generated from defaults only."
+        : `Active consent flags used by the AI prompt: ${activeInputs.join(", ")}.`,
+    weight: activeInputs.length / 3,
+  });
+
   return signals;
 }
 

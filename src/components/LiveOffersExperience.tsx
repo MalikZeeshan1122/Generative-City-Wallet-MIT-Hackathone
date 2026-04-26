@@ -17,6 +17,9 @@ import {
   subscribeStorage,
   toStoredOffer,
   type StoredOffer,
+  patchRequestStatus,
+  setRequestStatus,
+  DEFAULT_REQUEST_STATUS,
 } from "@/lib/wallet-storage";
 
 type LiveOffer = {
@@ -37,7 +40,8 @@ type Status =
   | { kind: "generating"; city: string; total: number; done: number }
   | { kind: "ready"; city: string }
   | { kind: "denied"; reason: string }
-  | { kind: "error"; reason: string };
+  | { kind: "error"; reason: string }
+  | { kind: "recomputing"; reason: string };
 
 const QUICK_CITIES: { label: string; lat: number; lon: number; emoji: string }[] = [
   { label: "Berlin", lat: 52.52, lon: 13.405, emoji: "🇩🇪" },
@@ -132,16 +136,14 @@ export function LiveOffersExperience() {
     // specific server-side input.
     const consent = typeof window !== "undefined" ? getConsent() : undefined;
 
-    // If location consent is withdrawn, we cannot meaningfully fetch nearby
-    // merchants. Bail with a helpful message instead of pretending.
-    if (consent && !consent.location) {
-      setStatus({
-        kind: "denied",
-        reason:
-          "Location consent is off. Re-enable it in the Privacy panel below to see live nearby offers.",
-      });
-      return;
-    }
+    // Mark each request as "running" or "skipped" upfront so the Privacy
+    // panel can show per-toggle indicators while requests are in-flight.
+    setRequestStatus({
+      weather: consent?.weather === false ? "skipped" : "running",
+      geocoding: consent?.location === false ? "skipped" : "running",
+      overpass: consent?.location === false ? "skipped" : "running",
+      intent: consent?.movement === false ? "skipped" : "running",
+    });
 
     try {
       const live = await fetchLiveContext({
@@ -161,6 +163,14 @@ export function LiveOffersExperience() {
         },
       });
       if (runId !== cancelRef.current) return;
+
+      // Reflect what actually happened on the server.
+      patchRequestStatus({
+        weather: live.requestStatus?.weather ?? (consent?.weather === false ? "skipped" : "ran"),
+        geocoding: live.requestStatus?.geocoding ?? (consent?.location === false ? "skipped" : "ran"),
+        overpass: live.requestStatus?.overpass ?? (consent?.location === false ? "fallback" : "ran"),
+        intent: live.requestStatus?.intent ?? (consent?.movement === false ? "skipped" : "ran"),
+      });
 
       setContext(live.context);
       const cityName = live.context.city || label || "your city";
@@ -297,6 +307,11 @@ export function LiveOffersExperience() {
       setStatus({ kind: "ready", city: cityName });
     } catch (e) {
       if (runId !== cancelRef.current) return;
+      patchRequestStatus({
+        weather: "failed",
+        geocoding: "failed",
+        overpass: "failed",
+      });
       setStatus({
         kind: "error",
         reason: e instanceof Error ? e.message : "Could not load live context.",
@@ -347,9 +362,34 @@ export function LiveOffersExperience() {
     return subscribeStorage(() => {
       const next = JSON.stringify(getConsent());
       if (next === lastConsent) return;
+      const prev = JSON.parse(lastConsent) as ReturnType<typeof getConsent>;
+      const now = JSON.parse(next) as ReturnType<typeof getConsent>;
+      const changed = (Object.keys(now) as (keyof typeof now)[]).filter(
+        (k) => prev[k] !== now[k]
+      );
       lastConsent = next;
       if (lastCoords) {
+        // Show a brief "Recomputing offers…" banner so the UI explicitly
+        // reflects that fresh offers are being generated for the new
+        // consent state.
+        const label = changed
+          .map((k) => `${k} ${now[k] ? "on" : "off"}`)
+          .join(" · ");
+        setStatus({
+          kind: "recomputing",
+          reason: `Consent changed (${label || "signals updated"}) — recomputing offers with the new inputs…`,
+        });
         runWithCoords(lastCoords.lat, lastCoords.lon);
+      } else {
+        // No coords yet — at least reset the request status so the per-toggle
+        // indicators show "skipped" for newly-disabled signals.
+        setRequestStatus({
+          ...DEFAULT_REQUEST_STATUS,
+          weather: now.weather ? "idle" : "skipped",
+          geocoding: now.location ? "idle" : "skipped",
+          overpass: now.location ? "idle" : "skipped",
+          intent: now.movement ? "idle" : "skipped",
+        });
       }
     });
   }, [lastCoords, runWithCoords]);
@@ -411,7 +451,8 @@ export function LiveOffersExperience() {
   const isWorking =
     status.kind === "locating" ||
     status.kind === "fetching-context" ||
-    status.kind === "generating";
+    status.kind === "generating" ||
+    status.kind === "recomputing";
 
   return (
     <section className="relative overflow-hidden border-b border-border/60 bg-gradient-to-b from-background via-secondary/30 to-background">
@@ -478,6 +519,7 @@ export function LiveOffersExperience() {
               status.kind === "idle" ? "Tap the button" :
               status.kind === "locating" ? "Locating you…" :
               status.kind === "fetching-context" ? "Reading live context…" :
+              status.kind === "recomputing" ? "Recomputing offers…" :
               status.kind === "generating" ? `Generating ${status.done}/${status.total}…` :
               status.kind === "ready" ? `${offers.length} offer${offers.length === 1 ? "" : "s"} ready` :
               status.kind === "denied" ? "Location blocked" :
@@ -582,6 +624,19 @@ export function LiveOffersExperience() {
 
         {/* Inline feed of offer cards */}
         <div className="mt-8">
+          {status.kind === "recomputing" && (
+            <div
+              className="mb-4 flex items-center gap-3 rounded-xl border border-brand/30 bg-brand-soft px-4 py-3 text-sm text-brand shadow-card"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="relative inline-flex h-3 w-3">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-60" />
+                <span className="relative inline-flex h-3 w-3 rounded-full bg-brand" />
+              </span>
+              <span className="font-medium">{status.reason}</span>
+            </div>
+          )}
           {visibleOffers.length === 0 && status.kind === "generating" && (
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: status.total }).map((_, i) => (
