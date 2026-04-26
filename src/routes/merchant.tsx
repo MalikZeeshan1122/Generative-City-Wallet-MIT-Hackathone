@@ -808,25 +808,44 @@ function Merchant() {
                 </span>
               </div>
               {offer ? (
-                <div className="mt-4 grid gap-4 md:grid-cols-[1fr_auto] items-start">
-                  <div>
-                    <div className="flex items-start gap-3">
-                      <div className="text-3xl">{offer.emoji}</div>
-                      <div>
-                        <p className="font-display text-xl font-semibold leading-snug">{offer.headline}</p>
-                        <p className="mt-1 text-sm text-muted-foreground">{offer.body}</p>
-                      </div>
+                <div className="mt-4">
+                  <div className="flex items-start gap-3">
+                    <div className="text-3xl">{offer.emoji}</div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-xl font-semibold leading-snug">{offer.headline}</p>
+                      <p className="mt-1 text-sm text-muted-foreground">{offer.body}</p>
                     </div>
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="rounded-full bg-success/15 px-2 py-0.5 font-semibold text-success">−{offer.discountPct}%</span>
-                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.itemName}</span>
-                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.tone}</span>
-                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.validForMinutes} min</span>
-                      <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">€{offer.priceBefore.toFixed(2)} → €{offer.priceAfter.toFixed(2)}</span>
-                    </div>
-                    <p className="mt-3 rounded-lg border border-dashed border-border bg-secondary/40 p-3 text-xs text-muted-foreground">
-                      <span className="font-semibold uppercase tracking-widest text-brand">Why now · </span>{offer.reason}
-                    </p>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="rounded-full bg-success/15 px-2 py-0.5 font-semibold text-success">−{offer.discountPct}%</span>
+                    <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.itemName}</span>
+                    <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.tone}</span>
+                    <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">{offer.validForMinutes} min</span>
+                    <span className="rounded-full border border-border bg-secondary/60 px-2 py-0.5">€{offer.priceBefore.toFixed(2)} → €{offer.priceAfter.toFixed(2)}</span>
+                  </div>
+                  <p className="mt-3 rounded-lg border border-dashed border-border bg-secondary/40 p-3 text-xs text-muted-foreground">
+                    <span className="font-semibold uppercase tracking-widest text-brand">Why now · </span>{offer.reason}
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button
+                      onClick={acceptCurrent}
+                      className="rounded-md bg-success/15 px-3 py-1.5 text-xs font-semibold text-success hover:bg-success/25"
+                    >
+                      ✓ Mark accepted
+                    </button>
+                    <button
+                      onClick={dismissCurrent}
+                      className="rounded-md border border-border bg-background px-3 py-1.5 text-xs hover:bg-secondary/60"
+                    >
+                      ✕ Mark dismissed
+                    </button>
+                    <button
+                      onClick={exportOfferPdf}
+                      disabled={exportingPdf}
+                      className="ml-auto rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated disabled:opacity-60"
+                    >
+                      {exportingPdf ? "Exporting…" : "⬇ Export receipt PDF"}
+                    </button>
                   </div>
                 </div>
               ) : (
