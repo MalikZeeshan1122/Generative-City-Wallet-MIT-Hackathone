@@ -520,13 +520,15 @@ export function LiveOffersExperience() {
     });
   }, [lastCoords, runWithCoords]);
 
-  // Auto-refresh every 10 minutes when we have a known location and the page is visible
-  const REFRESH_MS = 10 * 60 * 1000;
+  // TTL-based auto-refresh: schedule a refresh ~30 s before the live context
+  // TTL expires. This keeps weather + merchant density fresh without hammering
+  // upstream APIs and without making the user clear the cache.
+  const REFRESH_LEAD_MS = 30 * 1000;
   useEffect(() => {
-    if (!lastCoords || !lastRunAt) return;
-    const id = window.setInterval(() => {
+    if (!lastCoords || !contextExpiresAt) return;
+    const delay = Math.max(1000, contextExpiresAt - REFRESH_LEAD_MS - Date.now());
+    const timeoutId = window.setTimeout(() => {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-      // Skip if a run is already in flight
       if (
         status.kind === "locating" ||
         status.kind === "fetching-context" ||
@@ -534,12 +536,19 @@ export function LiveOffersExperience() {
       ) {
         return;
       }
+      pushDebug({
+        kind: "refresh",
+        summary: "TTL-driven refresh (30s before expiry)",
+      });
       runWithCoords(lastCoords.lat, lastCoords.lon);
-    }, REFRESH_MS);
-    return () => window.clearInterval(id);
-  }, [lastCoords, lastRunAt, status.kind, runWithCoords]);
+    }, delay);
+    return () => window.clearTimeout(timeoutId);
+  }, [lastCoords, contextExpiresAt, status.kind, runWithCoords]);
 
-  const nextRefreshInMs = lastRunAt ? Math.max(0, lastRunAt + REFRESH_MS - now) : null;
+  // Time until the next scheduled TTL refresh (for the visible countdown).
+  const nextRefreshInMs = contextExpiresAt
+    ? Math.max(0, contextExpiresAt - REFRESH_LEAD_MS - now)
+    : null;
 
   const handleSaveToWallet = useCallback((o: LiveOffer) => {
     addToWallet(
