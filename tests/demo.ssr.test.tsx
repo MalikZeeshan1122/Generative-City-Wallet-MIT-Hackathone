@@ -44,15 +44,17 @@ if (process.env.SSR_DEBUG) {
   console.log("--- length:", html.length);
 }
 
-// Key UI elements that should appear in the SSR output
+// Key UI elements that should appear in the SSR output.
+// Note: React HTML-encodes apostrophes (&#x27;), so check for "Mia" + "lunch break".
 const expectedSnippets = [
-  "Mia's lunch break",                     // hero heading
-  "Context Sensing Layer",                 // left panel
-  "Quick cities",                          // city picker
-  "Use my live location",                  // GPS button
-  "Live context cache",                    // cache stats panel
-  "Generative Offer Engine",               // right panel
-  "Flow status",                           // bottom panel
+  "Mia",                                  // hero heading (apostrophe is encoded)
+  "lunch break",                          // hero heading
+  "Context Sensing Layer",                // left panel
+  "Quick cities",                         // city picker
+  "Use my live location",                 // GPS button
+  "Live context cache",                   // cache stats panel
+  "Generative Offer Engine",              // right panel
+  "Flow status",                          // bottom panel
 ];
 
 for (const needle of expectedSnippets) {
