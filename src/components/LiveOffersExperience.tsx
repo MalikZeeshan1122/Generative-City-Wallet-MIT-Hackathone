@@ -111,6 +111,16 @@ export function LiveOffersExperience() {
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [lastCoords, setLastCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [lastRunAt, setLastRunAt] = useState<number | null>(null);
+  const [contextExpiresAt, setContextExpiresAt] = useState<number | null>(null);
+  const [contextCacheHit, setContextCacheHit] = useState<boolean | null>(null);
+  const [genStates, setGenStates] = useState<Record<string, GenState>>({});
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [debugLog, setDebugLog] = useState<DebugEntry[]>([]);
+  // Track failed/timed-out attempts per merchant so the retry button only
+  // re-runs generation for cards that actually need it.
+  const [failedMerchants, setFailedMerchants] = useState<NearbyMerchant[]>([]);
+  const [lastContextSnapshot, setLastContextSnapshot] = useState<CityContext | null>(null);
+  const [lastRule, setLastRule] = useState<typeof DEFAULT_MERCHANT_RULE | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [floatingCollapsed, setFloatingCollapsed] = useState(false);
   const cancelRef = useRef(0);
