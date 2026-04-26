@@ -329,6 +329,12 @@ function Merchant() {
   const rule: MerchantRule = { goal, maxDiscountPct: maxDiscount, itemHint: item, toneHint: tone };
 
   async function generateForContext(next: CityContext) {
+    if (!validateRule()) {
+      toast.error("Fix validation errors before generating", {
+        description: "Check the Rules & goals form for highlighted fields.",
+      });
+      return;
+    }
     setOfferLoading(true);
     log("info", "Generating offer with current context…");
     try {
@@ -336,8 +342,21 @@ function Merchant() {
       setOffer(res.offer);
       setOfferSource(res.source);
       log("ok", `Offer generated · source: ${res.source} · −${res.offer.discountPct}% on ${res.offer.itemName}`);
+      if (res.source !== "ai") {
+        // Non-AI source = some kind of fallback — surface it for diagnosis.
+        fireAndForgetLog("warn", "offer-generation", `Used fallback source: ${res.source}`, {
+          city: next.city,
+          merchant: next.nearbyMerchant?.name,
+          source: res.source,
+        });
+      }
     } catch (e: any) {
-      log("error", `Offer generation failed: ${e?.message ?? "unknown error"}`);
+      const msg = e?.message ?? "unknown error";
+      log("error", `Offer generation failed: ${msg}`);
+      fireAndForgetLog("error", "offer-generation", "Client-side offer call threw", {
+        error: msg, city: next.city,
+      });
+      toast.error("Couldn't generate offer", { description: msg });
     } finally {
       setOfferLoading(false);
     }
