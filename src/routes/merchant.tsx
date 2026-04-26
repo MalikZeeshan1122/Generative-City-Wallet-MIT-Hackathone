@@ -1764,6 +1764,7 @@ function ContextCard({
   onApply,
   onCancel,
   isLive,
+  placeErrors,
 }: {
   ctx: CityContext;
   editing: boolean;
@@ -1775,6 +1776,7 @@ function ContextCard({
   onApply: () => void;
   onCancel: () => void;
   isLive: boolean;
+  placeErrors: { city?: string; locality?: string };
 }) {
   return (
     <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
