@@ -445,6 +445,22 @@ function Demo() {
     }
   }
 
+  async function copyDebugInfo() {
+    let perm = "";
+    try {
+      const p = await (navigator as any).permissions?.query?.({ name: "geolocation" as PermissionName });
+      if (p?.state) perm = `\nPermissions API state: ${p.state}`;
+    } catch {}
+    const text = buildGeoDebugInfo({ locError, iframeReason }) + perm;
+    try {
+      await navigator.clipboard.writeText(text);
+      setDebugCopied(true);
+      setTimeout(() => setDebugCopied(false), 2000);
+    } catch {
+      window.prompt("Copy this debug info:", text);
+    }
+  }
+
   function update<K extends keyof CityContext>(k: K, v: CityContext[K]) {
     const next = { ...ctx, [k]: v };
     setCtx(next);
