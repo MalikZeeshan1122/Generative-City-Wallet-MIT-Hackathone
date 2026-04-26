@@ -133,6 +133,11 @@ function Demo() {
   const [searchResults, setSearchResults] = useState<{ label: string; lat: number; lon: number }[]>([]);
   const [genError, setGenError] = useState<string>("");
   const [retryAttempt, setRetryAttempt] = useState(0);
+  const [retryMax, setRetryMax] = useState(1);
+  const [backoffMs, setBackoffMs] = useState(0);
+  const [backoffRemaining, setBackoffRemaining] = useState(0);
+  const [contextCacheHit, setContextCacheHit] = useState(false);
+  const [debugCopied, setDebugCopied] = useState(false);
   const [shareCopied, setShareCopied] = useState(false);
   const lastPickRef = useRef<SavedCity | null>(null);
 
@@ -148,11 +153,14 @@ function Demo() {
     setStage("idle");
     setGenError("");
     const maxAttempts = opts.withRetry ? 4 : 1;
+    setRetryMax(maxAttempts);
     let attempt = 0;
     let lastErr: unknown = null;
     while (attempt < maxAttempts) {
       attempt += 1;
       setRetryAttempt(attempt);
+      setBackoffMs(0);
+      setBackoffRemaining(0);
       try {
         const res = await timeoutPromise(
           generateOffer({ data: { context: next, rule } }),
@@ -164,17 +172,29 @@ function Demo() {
         setGenError("");
         setLoading(false);
         setRetryAttempt(0);
+        setRetryMax(1);
         return;
       } catch (e) {
         lastErr = e;
         if (attempt < maxAttempts) {
           const backoff = Math.min(8000, 600 * 2 ** (attempt - 1));
-          await sleep(backoff);
+          setBackoffMs(backoff);
+          setBackoffRemaining(backoff);
+          const start = Date.now();
+          while (Date.now() - start < backoff) {
+            await sleep(100);
+            setBackoffRemaining(Math.max(0, backoff - (Date.now() - start)));
+          }
+          setBackoffMs(0);
+          setBackoffRemaining(0);
         }
       }
     }
     setLoading(false);
     setRetryAttempt(0);
+    setRetryMax(1);
+    setBackoffMs(0);
+    setBackoffRemaining(0);
     const msg = lastErr instanceof Error ? lastErr.message : "Offer generation failed.";
     setGenError(msg);
   }
@@ -196,10 +216,12 @@ function Demo() {
       async (pos) => {
         try {
           const { latitude, longitude } = pos.coords;
-          const res = await fetchLiveContext({ data: { lat: latitude, lon: longitude } });
+          const cached = await getLiveContextCached(latitude, longitude);
+          const res = cached.value;
+          setContextCacheHit(cached.fromCache);
           setCtx(res.context);
           setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
-          const pick: SavedCity = { label: res.resolvedCity, lat: latitude, lon: longitude };
+          const pick: SavedCity = { label: res.resolvedCity, lat: latitude, lon: longitude, source: "gps" };
           lastPickRef.current = pick;
           persistCity(pick);
           await regenerate(res.context);
@@ -229,14 +251,25 @@ function Demo() {
     );
   }
 
-  async function useCity(city: { label: string; lat: number; lon: number }) {
+  async function useCity(
+    city: { label: string; lat: number; lon: number },
+    opts: { source?: CitySource; query?: string; autoGenerate?: boolean } = {}
+  ) {
     setLocError("");
     setLocating(true);
     try {
-      const res = await fetchLiveContext({ data: { lat: city.lat, lon: city.lon } });
+      const cached = await getLiveContextCached(city.lat, city.lon);
+      const res = cached.value;
+      setContextCacheHit(cached.fromCache);
       setCtx(res.context);
       setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
-      const pick: SavedCity = { label: city.label, lat: city.lat, lon: city.lon };
+      const pick: SavedCity = {
+        label: city.label,
+        lat: city.lat,
+        lon: city.lon,
+        source: opts.source,
+        query: opts.query,
+      };
       lastPickRef.current = pick;
       persistCity(pick);
       // sync URL so the link is shareable
@@ -247,7 +280,9 @@ function Demo() {
         url.searchParams.set("city", city.label);
         window.history.replaceState({}, "", url.toString());
       } catch {}
-      await regenerate(res.context);
+      if (opts.autoGenerate !== false) {
+        await regenerate(res.context);
+      }
     } catch (e: any) {
       setLocError(e?.message ?? "Failed to fetch live context.");
     } finally {
@@ -264,16 +299,44 @@ function Demo() {
           const params = new URLSearchParams(window.location.search);
           const lat = parseFloat(params.get("lat") ?? "");
           const lon = parseFloat(params.get("lon") ?? "");
-          const label = params.get("city") || "Shared location";
+          const cityParam = params.get("city");
+          const label = cityParam || "Shared location";
           if (Number.isFinite(lat) && Number.isFinite(lon)) {
             if (cancelled) return;
-            await useCity({ label, lat, lon });
+            await useCity({ label, lat, lon }, { source: "url", query: cityParam ?? undefined });
             return;
+          }
+          // Allow ?city=Berlin without coords by resolving via Nominatim.
+          if (cityParam && cityParam.trim()) {
+            try {
+              const r = await fetch(
+                `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(cityParam)}&format=json&limit=1`,
+                { headers: { "Accept": "application/json" } }
+              );
+              if (r.ok) {
+                const j: any[] = await r.json();
+                const first = j?.[0];
+                if (first && Number.isFinite(parseFloat(first.lat)) && Number.isFinite(parseFloat(first.lon))) {
+                  if (cancelled) return;
+                  await useCity(
+                    { label: cityParam, lat: parseFloat(first.lat), lon: parseFloat(first.lon) },
+                    { source: "url", query: cityParam }
+                  );
+                  return;
+                }
+              }
+            } catch {}
           }
           const saved = loadSavedCity();
           if (saved) {
             if (cancelled) return;
-            await useCity(saved);
+            // Prefill the search box if last selection came from search
+            if (saved.source === "search" && saved.query) {
+              setSearchQ(saved.query);
+            } else if (saved.source === "search") {
+              setSearchQ(saved.label);
+            }
+            await useCity(saved, { source: saved.source, query: saved.query });
             return;
           }
         }
