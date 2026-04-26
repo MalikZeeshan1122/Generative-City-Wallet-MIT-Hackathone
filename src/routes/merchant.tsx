@@ -786,11 +786,11 @@ function Merchant() {
   return (
     <div className="min-h-screen bg-background">
       <SiteHeader />
-      <main className="mx-auto max-w-7xl px-6 py-10">
-        <div className="flex items-end justify-between gap-6 flex-wrap">
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 sm:py-10">
+        <div className="flex flex-wrap items-end justify-between gap-4 sm:gap-6">
           <div>
             <p className="font-display text-xs font-semibold uppercase tracking-widest text-brand">Merchant portal · S-Markt &amp; Mehrwert</p>
-            <h1 className="mt-1 font-display text-4xl font-semibold tracking-tight">
+            <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight sm:text-3xl lg:text-4xl">
               {ctx.nearbyMerchant.name}, {ctx.city}
             </h1>
             <p className="mt-1 text-muted-foreground">Set the rules. The AI writes the offers.</p>
@@ -837,7 +837,7 @@ function Merchant() {
         )}
 
         {/* LIVE LOCATION + CONTEXT CARD */}
-        <section className="mt-8 grid gap-6 lg:grid-cols-[1fr_1fr]">
+        <section className="mt-8 grid gap-6 md:grid-cols-2">
           <LocationCard
             status={locStatus}
             privacyMode={privacyMode}
@@ -868,7 +868,7 @@ function Merchant() {
         </section>
 
         {/* ACTIVITY LOG + SHARE LINK */}
-        <section className="mt-6 grid gap-6 lg:grid-cols-[1fr_1fr]">
+        <section className="mt-6 grid gap-6 md:grid-cols-2">
           <ActivityLog logs={logs} onClear={clearLogs} />
           <ShareContextCard
             url={buildShareUrl()}
@@ -880,7 +880,7 @@ function Merchant() {
           />
         </section>
 
-        <div className="mt-10 grid gap-6 lg:grid-cols-3">
+        <div className="mt-10 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           <KPI label="Offers generated · 7d" value="1,284" delta="+18%" />
           <KPI label="Accept rate" value="34.2%" delta="+9.1pp vs static coupons" />
           <KPI label="Cashback paid · 7d" value="€312.40" delta="Avg basket +€4.20" />
