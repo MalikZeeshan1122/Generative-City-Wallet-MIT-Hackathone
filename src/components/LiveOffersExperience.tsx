@@ -4,6 +4,17 @@ import { Link } from "@tanstack/react-router";
 import { fetchLiveContext } from "@/server/live-context";
 import { generateOffer } from "@/server/generate-offer";
 import { DEFAULT_MERCHANT_RULE, type CityContext, type GeneratedOffer, type NearbyMerchant } from "@/lib/context-types";
+import { WorldMapPicker } from "@/components/WorldMapPicker";
+import {
+  addToHistory,
+  addToWallet,
+  getHistory,
+  getPrivacyMode,
+  setPrivacyMode as persistPrivacyMode,
+  subscribeStorage,
+  toStoredOffer,
+  type StoredOffer,
+} from "@/lib/wallet-storage";
 
 type LiveOffer = {
   id: string;
@@ -45,13 +56,42 @@ function emojiFor(condition: CityContext["condition"], itemHint?: string): strin
   return "✨";
 }
 
+function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 export function LiveOffersExperience() {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [context, setContext] = useState<CityContext | null>(null);
   const [offers, setOffers] = useState<LiveOffer[]>([]);
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [autoStarted, setAutoStarted] = useState(false);
+  const [privacyMode, setPrivacyModeState] = useState(false);
+  const [history, setHistory] = useState<StoredOffer[]>([]);
+  const [showMapPicker, setShowMapPicker] = useState(false);
+  const [lastCoords, setLastCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const [lastRunAt, setLastRunAt] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const cancelRef = useRef(0);
+
+  // Hydrate privacy mode + history from localStorage (client only)
+  useEffect(() => {
+    setPrivacyModeState(getPrivacyMode());
+    setHistory(getHistory());
+    return subscribeStorage(() => {
+      setHistory(getHistory());
+      setPrivacyModeState(getPrivacyMode());
+    });
+  }, []);
+
+  // Tick "now" once a second so the auto-refresh countdown updates
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const visibleOffers = useMemo(
     () => offers.filter((o) => !dismissed.has(o.id)).slice(0, 4),
@@ -64,10 +104,15 @@ export function LiveOffersExperience() {
     setDismissed(new Set());
     setContext(null);
     setStatus({ kind: "fetching-context", city: label });
+    setLastCoords({ lat, lon });
+    setLastRunAt(Date.now());
+
+    // Read privacy mode at run-time so toggling takes effect on next run
+    const isPrivate = typeof window !== "undefined" ? getPrivacyMode() : false;
 
     try {
       const live = await fetchLiveContext({
-        data: { lat, lon, radiusM: 600, privacyMode: false },
+        data: { lat, lon, radiusM: 600, privacyMode: isPrivate },
       });
       if (runId !== cancelRef.current) return;
 
@@ -138,6 +183,15 @@ export function LiveOffersExperience() {
           };
 
           setOffers((prev) => [liveOffer, ...prev]);
+          // Record in history (capped, persisted)
+          addToHistory(
+            toStoredOffer({
+              id: liveOffer.id,
+              offer: result.offer,
+              merchant: m,
+              context: merchantContext,
+            })
+          );
           toast(
             `${emojiFor(merchantContext.condition, result.offer.itemName)} ${result.offer.headline}`,
             {
@@ -205,6 +259,56 @@ export function LiveOffersExperience() {
     requestGeolocation();
   }, [autoStarted, requestGeolocation]);
 
+  // Auto-refresh every 10 minutes when we have a known location and the page is visible
+  const REFRESH_MS = 10 * 60 * 1000;
+  useEffect(() => {
+    if (!lastCoords || !lastRunAt) return;
+    const id = window.setInterval(() => {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+      // Skip if a run is already in flight
+      if (
+        status.kind === "locating" ||
+        status.kind === "fetching-context" ||
+        status.kind === "generating"
+      ) {
+        return;
+      }
+      runWithCoords(lastCoords.lat, lastCoords.lon);
+    }, REFRESH_MS);
+    return () => window.clearInterval(id);
+  }, [lastCoords, lastRunAt, status.kind, runWithCoords]);
+
+  const nextRefreshInMs = lastRunAt ? Math.max(0, lastRunAt + REFRESH_MS - now) : null;
+
+  const handleSaveToWallet = useCallback((o: LiveOffer) => {
+    addToWallet(
+      toStoredOffer({
+        id: o.id,
+        offer: o.offer,
+        merchant: o.merchant,
+        context,
+      })
+    );
+    toast.success(`Saved to wallet · ${o.merchant.name}`, {
+      description: "Open Wallet to redeem any time.",
+    });
+  }, [context]);
+
+  const handleClaim = useCallback((o: LiveOffer) => {
+    handleSaveToWallet(o);
+  }, [handleSaveToWallet]);
+
+  const togglePrivacy = useCallback(() => {
+    const next = !privacyMode;
+    setPrivacyModeState(next);
+    persistPrivacyMode(next);
+    toast(next ? "Anonymized mode on" : "Anonymized mode off", {
+      description: next
+        ? "Coordinates are not echoed back. Only weather + nearby café names are used."
+        : "Full live context is used (still no personal data is stored).",
+    });
+  }, [privacyMode]);
+
   const isWorking =
     status.kind === "locating" ||
     status.kind === "fetching-context" ||
@@ -236,6 +340,25 @@ export function LiveOffersExperience() {
               className="inline-flex items-center gap-2 rounded-lg bg-gradient-brand px-4 py-2 text-sm font-medium text-brand-foreground shadow-elevated transition hover:opacity-95 disabled:opacity-60"
             >
               {isWorking ? "Loading…" : "📍 Use my location"}
+            </button>
+            <button
+              onClick={() => setShowMapPicker((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition hover:bg-secondary"
+              aria-pressed={showMapPicker}
+            >
+              🗺️ {showMapPicker ? "Hide map" : "Pick on map"}
+            </button>
+            <button
+              onClick={togglePrivacy}
+              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition ${
+                privacyMode
+                  ? "border-success/40 bg-success/10 text-success hover:bg-success/15"
+                  : "border-border bg-card text-foreground hover:bg-secondary"
+              }`}
+              aria-pressed={privacyMode}
+              title="Toggle anonymized live context"
+            >
+              {privacyMode ? "🛡️ Anonymized: on" : "🛡️ Anonymized: off"}
             </button>
             <Link
               to="/demo"
@@ -276,11 +399,58 @@ export function LiveOffersExperience() {
           />
         </div>
 
+        {/* Auto-refresh + privacy explainer strip */}
+        {(lastRunAt || privacyMode) && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-2 text-[11px] text-muted-foreground">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex h-2 w-2 rounded-full bg-success animate-pulse-ring" aria-hidden />
+              <span>
+                Auto-refresh every 10 min
+                {nextRefreshInMs !== null && (
+                  <>
+                    {" · next in "}
+                    <span className="font-mono text-foreground">{formatCountdown(nextRefreshInMs)}</span>
+                  </>
+                )}
+              </span>
+            </div>
+            {privacyMode && (
+              <span className="text-success">
+                🛡️ Anonymized · only weather, time & nearby café names are used. No coordinates returned.
+              </span>
+            )}
+          </div>
+        )}
+
+        {/* Map-based picker (fallback / always-available) */}
+        {showMapPicker && (
+          <div className="mt-6 rounded-xl border border-border bg-card p-4 shadow-card">
+            <div className="mb-3 flex items-center justify-between">
+              <p className="font-display text-sm font-semibold">Pick a location on the map</p>
+              <button
+                onClick={() => setShowMapPicker(false)}
+                className="rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground hover:bg-secondary"
+              >
+                Close
+              </button>
+            </div>
+            <WorldMapPicker
+              initial={lastCoords}
+              onPick={({ lat, lon, label }) => {
+                setShowMapPicker(false);
+                runWithCoords(lat, lon, label);
+              }}
+            />
+          </div>
+        )}
+
         {/* Denied / error fallback: city picker */}
         {(status.kind === "denied" || status.kind === "error") && (
           <div className="mt-6 rounded-xl border border-border bg-card p-5 shadow-card">
             <p className="text-sm text-foreground">{(status as any).reason}</p>
-            <p className="mt-1 text-xs text-muted-foreground">Pick a city to generate live offers there:</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Pick a city below — or click anywhere on the world map to drop a pin.
+            </p>
             <div className="mt-3 flex flex-wrap gap-2">
               {QUICK_CITIES.map((c) => (
                 <button
@@ -291,6 +461,18 @@ export function LiveOffersExperience() {
                   {c.emoji} {c.label}
                 </button>
               ))}
+              <button
+                onClick={() => setShowMapPicker(true)}
+                className="rounded-full border border-brand/40 bg-brand-soft px-3 py-1.5 text-xs font-medium text-brand hover:opacity-90"
+              >
+                🗺️ Open world map
+              </button>
+            </div>
+            <div className="mt-4">
+              <WorldMapPicker
+                initial={lastCoords}
+                onPick={({ lat, lon, label }) => runWithCoords(lat, lon, label)}
+              />
             </div>
           </div>
         )}
@@ -312,11 +494,63 @@ export function LiveOffersExperience() {
                   liveOffer={o}
                   context={context}
                   onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
+                  onClaim={() => handleClaim(o)}
+                  onSave={() => handleSaveToWallet(o)}
                 />
               ))}
             </div>
           )}
         </div>
+
+        {/* Privacy explainer (always visible — short) */}
+        <details className="mt-6 rounded-xl border border-border bg-card/60 p-4 text-xs text-muted-foreground">
+          <summary className="cursor-pointer font-display text-sm font-semibold text-foreground">
+            What data is used? 🔍
+          </summary>
+          <div className="mt-3 space-y-2">
+            <p>
+              <strong className="text-foreground">Always used:</strong> approximate coordinates (sent once to fetch weather + nearby café names from public APIs), the current weather and local time, and the names of public places near you from OpenStreetMap.
+            </p>
+            <p>
+              <strong className="text-foreground">Never used:</strong> your name, contacts, payment info, or browsing history. We don't store your coordinates server-side.
+            </p>
+            <p>
+              <strong className="text-foreground">Anonymized mode:</strong> when on, your coordinates are not echoed back in any response payload and only the resolved city name + weather are kept in memory for the AI prompt. Saved offers and history live only on this device.
+            </p>
+          </div>
+        </details>
+
+        {/* Offer history */}
+        {history.length > 0 && (
+          <div className="mt-8 rounded-xl border border-border bg-card p-5 shadow-card">
+            <div className="flex items-center justify-between">
+              <div>
+                <p className="font-display text-xs font-semibold uppercase tracking-widest text-brand">History</p>
+                <h3 className="mt-1 font-display text-lg font-semibold">Previously generated offers</h3>
+              </div>
+              <Link
+                to="/wallet"
+                className="rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+              >
+                View wallet →
+              </Link>
+            </div>
+            <ul className="mt-4 divide-y divide-border">
+              {history.slice(0, 8).map((h) => (
+                <HistoryRow
+                  key={h.id}
+                  item={h}
+                  onReclaim={() => {
+                    addToWallet(h);
+                    toast.success(`Re-claimed · ${h.merchant.name}`, {
+                      description: "Saved to wallet again.",
+                    });
+                  }}
+                />
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
 
       {/* Floating popup stack (bottom-right) */}
@@ -380,10 +614,14 @@ function OfferCard({
   liveOffer,
   context,
   onDismiss,
+  onClaim,
+  onSave,
 }: {
   liveOffer: LiveOffer;
   context: CityContext | null;
   onDismiss: () => void;
+  onClaim: () => void;
+  onSave: () => void;
 }) {
   const { offer, merchant } = liveOffer;
   const emoji = emojiFor(context?.condition ?? "warm", offer.itemName);
@@ -410,20 +648,61 @@ function OfferCard({
           <span className="font-display text-base font-semibold text-foreground">€{offer.priceAfter.toFixed(2)}</span>
           <span className="ml-2 text-xs text-muted-foreground line-through">€{offer.priceBefore.toFixed(2)}</span>
         </div>
-        <button
-          onClick={() => {
-            toast.success(`Claimed at ${merchant.name}`, {
-              description: `Show this to staff. Valid for ${offer.validForMinutes} min.`,
-            });
-            onDismiss();
-          }}
-          className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95"
-        >
-          {offer.cta || "Claim"}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onSave}
+            className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+            title="Save to wallet"
+          >
+            👛 Save
+          </button>
+          <button
+            onClick={() => {
+              onClaim();
+              onDismiss();
+            }}
+            className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95"
+          >
+            {offer.cta || "Claim"}
+          </button>
+        </div>
       </div>
       <p className="mt-3 text-[10px] text-muted-foreground/80">{offer.reason}</p>
     </div>
+  );
+}
+
+function HistoryRow({
+  item,
+  onReclaim,
+}: {
+  item: StoredOffer;
+  onReclaim: () => void;
+}) {
+  const when = new Date(item.generatedAt);
+  return (
+    <li className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="truncate font-display text-sm font-semibold text-foreground">
+          {item.offer.emoji ? `${item.offer.emoji} ` : ""}{item.offer.headline}
+        </p>
+        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+          {item.merchant.name} · {item.merchant.distanceM}m · −{item.offer.discountPct}%
+          {item.city ? ` · ${item.city}` : ""}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        <span className="text-[11px] text-muted-foreground">
+          {when.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+        </span>
+        <button
+          onClick={onReclaim}
+          className="rounded-md bg-gradient-brand px-2.5 py-1 text-[11px] font-semibold text-brand-foreground shadow-elevated"
+        >
+          Re-claim
+        </button>
+      </div>
+    </li>
   );
 }
 

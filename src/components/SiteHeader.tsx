@@ -120,6 +120,9 @@ export function SiteHeader() {
             <span className="sm:hidden">Demo</span>
             <span className="hidden sm:inline">Live demo</span>
           </Link>
+          <Link to="/wallet" className="shrink-0 rounded-md px-2 py-1.5 text-muted-foreground transition hover:bg-secondary hover:text-foreground sm:px-3" activeProps={{ className: "bg-secondary text-foreground" }}>
+            Wallet
+          </Link>
           <Link to="/merchant" className="shrink-0 rounded-md px-2 py-1.5 text-muted-foreground transition hover:bg-secondary hover:text-foreground sm:px-3" activeProps={{ className: "bg-secondary text-foreground" }}>
             Merchant
           </Link>
