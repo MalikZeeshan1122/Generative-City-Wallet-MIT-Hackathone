@@ -3,6 +3,7 @@ import { useState } from "react";
 import { SiteHeader, SiteFooter } from "@/components/SiteHeader";
 import { LiveOffersExperience } from "@/components/LiveOffersExperience";
 import { MeetMiaWalkthrough } from "@/components/MeetMiaWalkthrough";
+import { PrivacyByDesign } from "@/components/PrivacyByDesign";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -165,6 +166,9 @@ function Index() {
             </Link>
           </div>
         </section>
+
+        {/* PRIVACY BY DESIGN — GDPR panel for the brief's "Be honest about privacy" criterion */}
+        <PrivacyByDesign />
       </main>
       <SiteFooter />
     </div>
