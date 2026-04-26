@@ -538,6 +538,59 @@ function Demo() {
     }
   }
 
+  function buildDemoLink(): string {
+    if (typeof window === "undefined") return "/demo";
+    const url = new URL(window.location.origin + "/demo");
+    const pick = lastPickRef.current;
+    if (pick) {
+      url.searchParams.set("lat", String(pick.lat));
+      url.searchParams.set("lon", String(pick.lon));
+      url.searchParams.set("city", pick.label);
+    } else {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("lat") && params.get("lon")) url.search = params.toString();
+    }
+    return url.toString();
+  }
+
+  async function shareDebugInfo() {
+    let perm = "";
+    try {
+      const p = await (navigator as any).permissions?.query?.({ name: "geolocation" as PermissionName });
+      if (p?.state) perm = `\nPermissions API state: ${p.state}`;
+    } catch {}
+    const debug = buildGeoDebugInfo({ locError, iframeReason }) + perm;
+    const link = buildDemoLink();
+    const message =
+      `Hi — I hit an issue on City Wallet /demo.\n\n` +
+      `Reproduce here: ${link}\n\n` +
+      `--- Debug info ---\n${debug}`;
+    try {
+      if (typeof navigator !== "undefined" && (navigator as any).share) {
+        await (navigator as any).share({
+          title: "City Wallet — debug report",
+          text: message,
+          url: link,
+        });
+        return;
+      }
+    } catch {}
+    try {
+      await navigator.clipboard.writeText(message);
+      setDebugShared(true);
+      setTimeout(() => setDebugShared(false), 2000);
+    } catch {
+      window.prompt("Copy this debug report:", message);
+    }
+  }
+
+  function handleClearCache() {
+    clearContextCache();
+    setContextCacheHit(false);
+    setCacheCleared(true);
+    setTimeout(() => setCacheCleared(false), 1500);
+  }
+
   function update<K extends keyof CityContext>(k: K, v: CityContext[K]) {
     const next = { ...ctx, [k]: v };
     setCtx(next);
