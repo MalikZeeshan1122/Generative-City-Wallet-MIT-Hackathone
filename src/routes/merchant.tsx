@@ -11,7 +11,7 @@ import {
   type NearbyMerchant,
 } from "@/lib/context-types";
 import { generateOffer } from "@/server/generate-offer";
-import { fetchLiveContext } from "@/server/live-context";
+import { fetchLiveContext } from "../server/live-context";
 import { logEvent } from "@/server/log-event";
 import { MerchantStatsPanel } from "@/components/MerchantStatsPanel";
 import { z } from "zod";
