@@ -1024,9 +1024,12 @@ function OfferCard({
     <div className="group relative overflow-hidden rounded-2xl border border-border bg-card p-5 shadow-card transition hover:shadow-elevated">
       <div className="flex items-start justify-between">
         <div className="text-3xl" aria-hidden>{offer.emoji || emoji}</div>
-        <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">
-          −{offer.discountPct}%
-        </span>
+        <div className="flex items-center gap-1.5">
+          <SourceBadge source={liveOffer.source} />
+          <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">
+            −{offer.discountPct}%
+          </span>
+        </div>
       </div>
       <h3 className="mt-3 font-display text-lg font-semibold leading-tight text-foreground">
         {offer.headline}
