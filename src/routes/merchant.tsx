@@ -1476,6 +1476,26 @@ function Merchant() {
               selectedKey={currentMerchantKey()}
             />
 
+            {/* OFFER HISTORY / VERSIONING */}
+            <OfferHistoryPanel
+              history={history}
+              compareIds={compareIds}
+              onToggleCompare={toggleCompare}
+              onClear={clearHistory}
+              onShare={(o) => {
+                // Re-use the share helper but for an arbitrary historical offer.
+                const text = buildOfferShareText(o);
+                if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+                  navigator.share({ title: `City Wallet · ${ctx.nearbyMerchant.name}`, text, url: buildShareUrl() }).catch(() => {});
+                } else {
+                  navigator.clipboard?.writeText(text).then(
+                    () => toast.success("Historical offer copied"),
+                    () => toast.error("Couldn't copy")
+                  );
+                }
+              }}
+            />
+
             <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display text-lg font-semibold">7-day performance</h2>
