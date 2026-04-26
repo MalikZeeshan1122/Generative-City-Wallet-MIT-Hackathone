@@ -565,49 +565,34 @@ export function LiveOffersExperience() {
       >
         {visibleOffers.length > 0 && (
           <>
-            {/* Mobile: collapse/expand control to keep screen usable */}
-            {visibleOffers.length > 1 && (
-              <div className="pointer-events-auto flex items-center justify-end gap-2 sm:hidden">
-                <button
-                  type="button"
-                  onClick={() => setFloatingCollapsed((v) => !v)}
-                  className="rounded-full border border-border bg-card/95 px-3 py-1 text-[11px] font-medium text-muted-foreground shadow-card backdrop-blur-md"
-                  aria-expanded={!floatingCollapsed}
-                >
-                  {floatingCollapsed
-                    ? `Show ${Math.min(visibleOffers.length, 3)} live offers ↑`
-                    : "Hide popups ↓"}
-                </button>
-              </div>
-            )}
-            {/* Mobile: 1 card by default, expands to 3. Desktop: always up to 3. */}
-            {(floatingCollapsed
-              ? []
-              : visibleOffers.slice(0, 3)
-            ).map((o, i) => (
-              <div
-                key={`float-${o.id}`}
-                className={i > 0 ? "hidden sm:block" : undefined}
+            {/* Compact toggle: lets users hide popups on small screens so they don't cover content */}
+            <div className="pointer-events-auto flex items-center justify-end">
+              <button
+                type="button"
+                onClick={() => setFloatingCollapsed((v) => !v)}
+                className="rounded-full border border-border bg-card/95 px-3 py-1 text-[11px] font-medium text-muted-foreground shadow-card backdrop-blur-md hover:text-foreground"
+                aria-expanded={!floatingCollapsed}
               >
-                <FloatingOffer
-                  liveOffer={o}
-                  context={context}
-                  stackIndex={i}
-                  onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
-                />
-              </div>
-            ))}
-            {/* Mobile-only: show remaining 2 only when expanded */}
-            {!floatingCollapsed && visibleOffers.slice(1, 3).map((o, i) => (
-              <div key={`float-m-${o.id}`} className="sm:hidden">
-                <FloatingOffer
-                  liveOffer={o}
-                  context={context}
-                  stackIndex={i + 1}
-                  onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
-                />
-              </div>
-            ))}
+                {floatingCollapsed
+                  ? `Show ${Math.min(visibleOffers.length, 3)} live offer${visibleOffers.length === 1 ? "" : "s"} ↑`
+                  : "Hide popups ↓"}
+              </button>
+            </div>
+            {!floatingCollapsed &&
+              visibleOffers.slice(0, 3).map((o, i) => (
+                <div
+                  key={`float-${o.id}`}
+                  // On mobile, show only the first popup to keep the screen usable
+                  className={i > 0 ? "hidden sm:block" : undefined}
+                >
+                  <FloatingOffer
+                    liveOffer={o}
+                    context={context}
+                    stackIndex={i}
+                    onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
+                  />
+                </div>
+              ))}
           </>
         )}
       </div>
