@@ -999,20 +999,42 @@ function Merchant() {
 
             <div className="mt-5 space-y-4">
               <Field label="Goal">
-                <select value={goal} onChange={(e) => setGoal(e.target.value)} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm">
+                <select
+                  value={goal}
+                  onChange={(e) => { setGoal(e.target.value); if (fieldErrors.goal) setFieldErrors({ ...fieldErrors, goal: "" }); }}
+                  aria-invalid={!!fieldErrors.goal}
+                  aria-describedby={fieldErrors.goal ? "goal-error" : undefined}
+                  className={`w-full rounded-md border bg-background px-3 py-2 text-sm ${fieldErrors.goal ? "border-destructive" : "border-border"}`}
+                >
                   <option>Fill quiet lunch hour</option>
                   <option>Move surplus inventory before close</option>
                   <option>Drive first-time visitors</option>
                   <option>Reward returning customers</option>
                 </select>
+                {fieldErrors.goal && <p id="goal-error" role="alert" className="mt-1 text-[11px] text-destructive">{fieldErrors.goal}</p>}
               </Field>
 
               <Field label={`Max discount: ${maxDiscount}%`}>
-                <input type="range" min={5} max={40} value={maxDiscount} onChange={(e) => setMaxDiscount(+e.target.value)} className="w-full accent-[oklch(0.55_0.22_262)]" />
+                <input
+                  type="range" min={5} max={40} value={maxDiscount}
+                  onChange={(e) => setMaxDiscount(+e.target.value)}
+                  aria-invalid={!!fieldErrors.maxDiscountPct}
+                  aria-describedby={fieldErrors.maxDiscountPct ? "maxd-error" : undefined}
+                  className="w-full accent-[oklch(0.55_0.22_262)]"
+                />
+                {fieldErrors.maxDiscountPct && <p id="maxd-error" role="alert" className="mt-1 text-[11px] text-destructive">{fieldErrors.maxDiscountPct}</p>}
               </Field>
 
               <Field label="Item hint (optional)">
-                <input value={item} onChange={(e) => setItem(e.target.value)} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm" />
+                <input
+                  value={item}
+                  onChange={(e) => { setItem(e.target.value); if (fieldErrors.itemHint) setFieldErrors({ ...fieldErrors, itemHint: "" }); }}
+                  maxLength={120}
+                  aria-invalid={!!fieldErrors.itemHint}
+                  aria-describedby={fieldErrors.itemHint ? "item-error" : undefined}
+                  className={`w-full rounded-md border bg-background px-3 py-2 text-sm ${fieldErrors.itemHint ? "border-destructive" : "border-border"}`}
+                />
+                {fieldErrors.itemHint && <p id="item-error" role="alert" className="mt-1 text-[11px] text-destructive">{fieldErrors.itemHint}</p>}
               </Field>
 
               <Field label="Tone">
