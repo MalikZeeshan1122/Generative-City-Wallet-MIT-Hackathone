@@ -1,0 +1,484 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { Link } from "@tanstack/react-router";
+import { fetchLiveContext } from "@/server/live-context";
+import { generateOffer } from "@/server/generate-offer";
+import { DEFAULT_MERCHANT_RULE, type CityContext, type GeneratedOffer, type NearbyMerchant } from "@/lib/context-types";
+
+type LiveOffer = {
+  id: string;
+  merchant: NearbyMerchant;
+  offer: GeneratedOffer;
+  source: string;
+  generatedAt: number;
+};
+
+type Status =
+  | { kind: "idle" }
+  | { kind: "locating" }
+  | { kind: "fetching-context"; city?: string }
+  | { kind: "generating"; city: string; total: number; done: number }
+  | { kind: "ready"; city: string }
+  | { kind: "denied"; reason: string }
+  | { kind: "error"; reason: string };
+
+const QUICK_CITIES: { label: string; lat: number; lon: number; emoji: string }[] = [
+  { label: "Berlin", lat: 52.52, lon: 13.405, emoji: "🇩🇪" },
+  { label: "Paris", lat: 48.8566, lon: 2.3522, emoji: "🇫🇷" },
+  { label: "London", lat: 51.5074, lon: -0.1278, emoji: "🇬🇧" },
+  { label: "New York", lat: 40.7128, lon: -74.006, emoji: "🇺🇸" },
+  { label: "Tokyo", lat: 35.6762, lon: 139.6503, emoji: "🇯🇵" },
+  { label: "Mumbai", lat: 19.076, lon: 72.8777, emoji: "🇮🇳" },
+];
+
+function emojiFor(condition: CityContext["condition"], itemHint?: string): string {
+  const lower = itemHint?.toLowerCase() ?? "";
+  if (lower.includes("coffee") || lower.includes("cappuccino") || lower.includes("café")) return "☕";
+  if (lower.includes("ice")) return "🍦";
+  if (lower.includes("pizza")) return "🍕";
+  if (lower.includes("burger")) return "🍔";
+  if (lower.includes("pastry") || lower.includes("croissant") || lower.includes("bake")) return "🥐";
+  if (condition === "rain") return "☔";
+  if (condition === "snow") return "❄️";
+  if (condition === "sunny") return "☀️";
+  if (condition === "cold") return "🧣";
+  return "✨";
+}
+
+export function LiveOffersExperience() {
+  const [status, setStatus] = useState<Status>({ kind: "idle" });
+  const [context, setContext] = useState<CityContext | null>(null);
+  const [offers, setOffers] = useState<LiveOffer[]>([]);
+  const [dismissed, setDismissed] = useState<Set<string>>(new Set());
+  const [autoStarted, setAutoStarted] = useState(false);
+  const cancelRef = useRef(0);
+
+  const visibleOffers = useMemo(
+    () => offers.filter((o) => !dismissed.has(o.id)).slice(0, 4),
+    [offers, dismissed]
+  );
+
+  const runWithCoords = useCallback(async (lat: number, lon: number, label?: string) => {
+    const runId = ++cancelRef.current;
+    setOffers([]);
+    setDismissed(new Set());
+    setContext(null);
+    setStatus({ kind: "fetching-context", city: label });
+
+    try {
+      const live = await fetchLiveContext({
+        data: { lat, lon, radiusM: 600, privacyMode: false },
+      });
+      if (runId !== cancelRef.current) return;
+
+      setContext(live.context);
+      const cityName = live.context.city || label || "your city";
+
+      const candidates = (live.merchants ?? []).slice(0, 3);
+      // Always have at least one card from primary nearbyMerchant if list empty
+      const merchantsToUse: NearbyMerchant[] =
+        candidates.length > 0
+          ? candidates
+          : [
+              {
+                id: "fallback-1",
+                name: live.context.nearbyMerchant.name,
+                category: live.context.nearbyMerchant.category,
+                distanceM: live.context.nearbyMerchant.distanceM,
+                transactionDensity: live.context.nearbyMerchant.transactionDensity,
+                inventoryNote: live.context.nearbyMerchant.inventoryNote,
+              },
+            ];
+
+      setStatus({
+        kind: "generating",
+        city: cityName,
+        total: merchantsToUse.length,
+        done: 0,
+      });
+
+      let done = 0;
+      for (const m of merchantsToUse) {
+        if (runId !== cancelRef.current) return;
+        const merchantContext: CityContext = {
+          ...live.context,
+          nearbyMerchant: {
+            name: m.name,
+            category: m.category,
+            distanceM: m.distanceM,
+            transactionDensity: m.transactionDensity,
+            inventoryNote: live.context.nearbyMerchant.inventoryNote,
+          },
+        };
+
+        try {
+          const result = await generateOffer({
+            data: {
+              context: merchantContext,
+              rule: {
+                ...DEFAULT_MERCHANT_RULE,
+                goal: m.transactionDensity < 0.35 ? "Fill quiet moment" : "Boost average ticket",
+                itemHint:
+                  m.category === "café" ? "warm drinks"
+                  : m.category === "bakery" ? "fresh pastries"
+                  : m.category === "ice cream" ? "ice cream"
+                  : m.category === "bar" || m.category === "pub" ? "house special"
+                  : "signature item",
+              },
+            },
+          });
+          if (runId !== cancelRef.current) return;
+
+          const liveOffer: LiveOffer = {
+            id: `${m.id}-${Date.now()}`,
+            merchant: m,
+            offer: result.offer,
+            source: result.source,
+            generatedAt: Date.now(),
+          };
+
+          setOffers((prev) => [liveOffer, ...prev]);
+          toast(
+            `${emojiFor(merchantContext.condition, result.offer.itemName)} ${result.offer.headline}`,
+            {
+              description: `${m.name} · ${m.distanceM}m · −${result.offer.discountPct}%`,
+              duration: 6000,
+            }
+          );
+        } catch (e) {
+          // skip this merchant; continue
+          console.error("generateOffer failed", e);
+        }
+
+        done += 1;
+        setStatus({
+          kind: "generating",
+          city: cityName,
+          total: merchantsToUse.length,
+          done,
+        });
+      }
+
+      if (runId !== cancelRef.current) return;
+      setStatus({ kind: "ready", city: cityName });
+    } catch (e) {
+      if (runId !== cancelRef.current) return;
+      setStatus({
+        kind: "error",
+        reason: e instanceof Error ? e.message : "Could not load live context.",
+      });
+    }
+  }, []);
+
+  const requestGeolocation = useCallback(() => {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setStatus({
+        kind: "denied",
+        reason: "Your browser does not support geolocation. Pick a city below to continue.",
+      });
+      return;
+    }
+    setStatus({ kind: "locating" });
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        runWithCoords(pos.coords.latitude, pos.coords.longitude);
+      },
+      (err) => {
+        const reason =
+          err.code === err.PERMISSION_DENIED
+            ? "Location access was denied. Pick a city below to see live offers."
+            : err.code === err.POSITION_UNAVAILABLE
+            ? "Your location is currently unavailable. Pick a city below."
+            : err.code === err.TIMEOUT
+            ? "Locating you took too long. Pick a city below."
+            : "We couldn't read your location. Pick a city below.";
+        setStatus({ kind: "denied", reason });
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60_000 }
+    );
+  }, [runWithCoords]);
+
+  // Auto-start on mount (client only)
+  useEffect(() => {
+    if (autoStarted) return;
+    setAutoStarted(true);
+    requestGeolocation();
+  }, [autoStarted, requestGeolocation]);
+
+  const isWorking =
+    status.kind === "locating" ||
+    status.kind === "fetching-context" ||
+    status.kind === "generating";
+
+  return (
+    <section className="relative overflow-hidden border-b border-border/60 bg-gradient-to-b from-background via-secondary/30 to-background">
+      <div className="absolute inset-0 bg-gradient-glow opacity-40" aria-hidden />
+      <div className="relative mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground shadow-card">
+              <span className="h-2 w-2 rounded-full bg-success animate-pulse-ring" aria-hidden />
+              Live · uses your real location, weather & nearby cafés
+            </div>
+            <h2 className="mt-3 font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+              {status.kind === "ready" || status.kind === "generating" || status.kind === "fetching-context"
+                ? <>Offers for you in <span className="bg-gradient-brand bg-clip-text text-transparent">{(status as any).city ?? context?.city ?? "your city"}</span></>
+                : <>See offers <span className="bg-gradient-brand bg-clip-text text-transparent">in your city</span> right now</>}
+            </h2>
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
+              We detect your context — temperature, time of day, real cafés around you — and the AI writes a brand-new offer for each one. Cards pop up as they're ready.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={requestGeolocation}
+              disabled={isWorking}
+              className="inline-flex items-center gap-2 rounded-lg bg-gradient-brand px-4 py-2 text-sm font-medium text-brand-foreground shadow-elevated transition hover:opacity-95 disabled:opacity-60"
+            >
+              {isWorking ? "Loading…" : "📍 Use my location"}
+            </button>
+            <Link
+              to="/demo"
+              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition hover:bg-secondary"
+            >
+              Full demo →
+            </Link>
+          </div>
+        </div>
+
+        {/* Status / context strip */}
+        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <StatusCard
+            label="Status"
+            value={
+              status.kind === "idle" ? "Tap the button" :
+              status.kind === "locating" ? "Locating you…" :
+              status.kind === "fetching-context" ? "Reading live context…" :
+              status.kind === "generating" ? `Generating ${status.done}/${status.total}…` :
+              status.kind === "ready" ? `${offers.length} offer${offers.length === 1 ? "" : "s"} ready` :
+              status.kind === "denied" ? "Location blocked" :
+              "Error"
+            }
+            tone={status.kind === "ready" ? "success" : status.kind === "denied" || status.kind === "error" ? "warn" : "default"}
+          />
+          <StatusCard
+            label="City"
+            value={context?.city ?? (status.kind === "denied" ? "—" : "Detecting…")}
+            sub={context?.locality}
+          />
+          <StatusCard
+            label="Weather"
+            value={context ? `${context.tempC}°C · ${context.condition}` : "—"}
+          />
+          <StatusCard
+            label="Time"
+            value={context ? `${context.weekday} ${String(context.hour).padStart(2, "0")}:00` : "—"}
+          />
+        </div>
+
+        {/* Denied / error fallback: city picker */}
+        {(status.kind === "denied" || status.kind === "error") && (
+          <div className="mt-6 rounded-xl border border-border bg-card p-5 shadow-card">
+            <p className="text-sm text-foreground">{(status as any).reason}</p>
+            <p className="mt-1 text-xs text-muted-foreground">Pick a city to generate live offers there:</p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {QUICK_CITIES.map((c) => (
+                <button
+                  key={c.label}
+                  onClick={() => runWithCoords(c.lat, c.lon, c.label)}
+                  className="rounded-full border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+                >
+                  {c.emoji} {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Inline feed of offer cards */}
+        <div className="mt-8">
+          {visibleOffers.length === 0 && status.kind === "generating" && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: status.total }).map((_, i) => (
+                <SkeletonCard key={i} />
+              ))}
+            </div>
+          )}
+          {visibleOffers.length > 0 && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {visibleOffers.map((o) => (
+                <OfferCard
+                  key={o.id}
+                  liveOffer={o}
+                  context={context}
+                  onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Floating popup stack (bottom-right) */}
+      <div
+        className="pointer-events-none fixed bottom-4 right-4 z-40 flex w-[min(92vw,360px)] flex-col gap-3 sm:bottom-6 sm:right-6"
+        aria-live="polite"
+      >
+        {visibleOffers.slice(0, 3).map((o, i) => (
+          <FloatingOffer
+            key={`float-${o.id}`}
+            liveOffer={o}
+            context={context}
+            stackIndex={i}
+            onDismiss={() => setDismissed((s) => new Set(s).add(o.id))}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function StatusCard({
+  label,
+  value,
+  sub,
+  tone,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  tone?: "success" | "warn" | "default";
+}) {
+  const toneCls =
+    tone === "success" ? "text-success" :
+    tone === "warn" ? "text-warning" :
+    "text-foreground";
+  return (
+    <div className="rounded-xl border border-border bg-card p-4 shadow-card">
+      <p className="text-[10px] uppercase tracking-widest text-muted-foreground">{label}</p>
+      <p className={`mt-1 font-display text-base font-semibold ${toneCls}`}>{value}</p>
+      {sub && <p className="mt-0.5 text-xs text-muted-foreground">{sub}</p>}
+    </div>
+  );
+}
+
+function SkeletonCard() {
+  return (
+    <div className="animate-pulse rounded-2xl border border-border bg-card p-5 shadow-card">
+      <div className="flex items-center justify-between">
+        <div className="h-8 w-8 rounded-full bg-secondary" />
+        <div className="h-5 w-12 rounded-full bg-secondary" />
+      </div>
+      <div className="mt-4 h-5 w-3/4 rounded bg-secondary" />
+      <div className="mt-2 h-4 w-2/3 rounded bg-secondary" />
+      <div className="mt-5 h-9 w-full rounded-lg bg-secondary" />
+    </div>
+  );
+}
+
+function OfferCard({
+  liveOffer,
+  context,
+  onDismiss,
+}: {
+  liveOffer: LiveOffer;
+  context: CityContext | null;
+  onDismiss: () => void;
+}) {
+  const { offer, merchant } = liveOffer;
+  const emoji = emojiFor(context?.condition ?? "warm", offer.itemName);
+  return (
+    <div className="group relative overflow-hidden rounded-2xl border border-border bg-card p-5 shadow-card transition hover:shadow-elevated">
+      <div className="flex items-start justify-between">
+        <div className="text-3xl" aria-hidden>{offer.emoji || emoji}</div>
+        <span className="rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-semibold text-success">
+          −{offer.discountPct}%
+        </span>
+      </div>
+      <h3 className="mt-3 font-display text-lg font-semibold leading-tight text-foreground">
+        {offer.headline}
+      </h3>
+      <p className="mt-2 text-sm text-muted-foreground">{offer.body}</p>
+      <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+        <span className="font-medium text-foreground">{merchant.name}</span>
+        <span>· {merchant.category}</span>
+        <span>· {merchant.distanceM}m</span>
+        <span>· valid {offer.validForMinutes} min</span>
+      </div>
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <div className="text-sm">
+          <span className="font-display text-base font-semibold text-foreground">€{offer.priceAfter.toFixed(2)}</span>
+          <span className="ml-2 text-xs text-muted-foreground line-through">€{offer.priceBefore.toFixed(2)}</span>
+        </div>
+        <button
+          onClick={() => {
+            toast.success(`Claimed at ${merchant.name}`, {
+              description: `Show this to staff. Valid for ${offer.validForMinutes} min.`,
+            });
+            onDismiss();
+          }}
+          className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95"
+        >
+          {offer.cta || "Claim"}
+        </button>
+      </div>
+      <p className="mt-3 text-[10px] text-muted-foreground/80">{offer.reason}</p>
+    </div>
+  );
+}
+
+function FloatingOffer({
+  liveOffer,
+  context,
+  stackIndex,
+  onDismiss,
+}: {
+  liveOffer: LiveOffer;
+  context: CityContext | null;
+  stackIndex: number;
+  onDismiss: () => void;
+}) {
+  const { offer, merchant } = liveOffer;
+  const emoji = emojiFor(context?.condition ?? "warm", offer.itemName);
+  return (
+    <div
+      className="pointer-events-auto rounded-2xl border border-border bg-card/95 p-4 shadow-elevated backdrop-blur-md animate-float-up"
+      style={{ transform: `translateY(${stackIndex * -2}px)` }}
+    >
+      <div className="flex items-start gap-3">
+        <div className="text-2xl" aria-hidden>{offer.emoji || emoji}</div>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate font-display text-sm font-semibold text-foreground">
+              {merchant.name}
+            </p>
+            <span className="rounded-full bg-success/15 px-2 py-0.5 text-[10px] font-semibold text-success">
+              −{offer.discountPct}%
+            </span>
+          </div>
+          <p className="mt-1 line-clamp-2 text-sm text-foreground">{offer.headline}</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            {merchant.distanceM}m · valid {offer.validForMinutes} min
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              onClick={() => {
+                toast.success(`Claimed at ${merchant.name}`);
+                onDismiss();
+              }}
+              className="rounded-md bg-gradient-brand px-2.5 py-1 text-[11px] font-semibold text-brand-foreground shadow-elevated"
+            >
+              {offer.cta || "Claim"}
+            </button>
+            <button
+              onClick={onDismiss}
+              className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-secondary"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
