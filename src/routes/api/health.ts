@@ -100,10 +100,13 @@ async function checkDatabase(): Promise<HealthCheck> {
   const start = Date.now();
   try {
     // Trivial round-trip; event_logs always exists in this project.
-    const { error } = await withTimeout(
-      supabaseAdmin.from("event_logs").select("id", { head: true, count: "exact" }).limit(1),
+    const result = await withTimeout(
+      Promise.resolve(
+        supabaseAdmin.from("event_logs").select("id", { head: true, count: "exact" }).limit(1)
+      ),
       TIMEOUT_MS
     );
+    const error = (result as { error: { message: string } | null }).error;
     const latencyMs = Date.now() - start;
     if (error) return { name: "database", status: "down", latencyMs, detail: error.message };
     return { name: "database", status: "ok", latencyMs };
