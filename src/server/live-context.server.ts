@@ -62,7 +62,7 @@ const CATEGORY_MAP: Record<string, string> = {
  * only ASCII letters/digits/spaces/common punctuation and collapses
  * whitespace, returning "" if nothing usable remains.
  */
-function toLatin(s: string | undefined | null): string {
+export function toLatin(s: string | undefined | null): string {
   if (!s) return "";
   // Decompose accented Latin (é → e + ́) so the diacritics fall in
   // the combining range and are dropped, but plain Latin survives.
@@ -73,6 +73,31 @@ function toLatin(s: string | undefined | null): string {
     .replace(/\s+/g, " ")
     .trim();
   return cleaned;
+}
+
+/**
+ * Pick the best English-language name from a Nominatim response. Nominatim
+ * with `accept-language=en` usually returns English in `address.city` etc.,
+ * but for places where no localized English variant exists in OSM the field
+ * still comes back in the local script. `namedetails=1` adds an explicit
+ * `name:en` alt-name we can prefer when present, then we fall back to the
+ * localized address fields and run them through `toLatin` as a final
+ * safety net.
+ *
+ * Returns `""` if nothing Latin can be salvaged — callers should then use
+ * a generic placeholder ("your city") instead of showing junk.
+ */
+export function pickEnglishName(
+  candidates: Array<string | undefined | null>
+): string {
+  for (const c of candidates) {
+    if (!c) continue;
+    const cleaned = toLatin(c);
+    // Require at least 2 Latin word chars so we don't accept stray
+    // punctuation like "-" or a single residual letter.
+    if (cleaned && /[A-Za-z]{2,}/.test(cleaned)) return cleaned;
+  }
+  return "";
 }
 
 /**
