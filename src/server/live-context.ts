@@ -79,7 +79,7 @@ async function fetchNearbyMerchants(
 
 export const fetchLiveContext = createServerFn({ method: "POST" })
   .inputValidator((d: { lat: number; lon: number; radiusM?: number; privacyMode?: boolean }) => d)
-  .handler(async ({ data }): Promise<{ context: CityContext; resolvedCity: string; locality?: string; merchants: NearbyMerchant[] }> => {
+  .handler(async ({ data }): Promise<{ context: CityContext; resolvedCity: string; locality?: string; merchants: NearbyMerchant[]; merchantsError?: string }> => {
     const { lat, lon, radiusM = 400, privacyMode = false } = data;
 
     // 1) Live weather (no API key needed)
@@ -124,7 +124,8 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
     const condition = mapWeatherCode(code, tempC);
 
     // Real nearby merchants from OpenStreetMap (Overpass)
-    const merchants = await fetchNearbyMerchants(lat, lon, radiusM);
+    const merchantsRes = await fetchNearbyMerchants(lat, lon, radiusM);
+    const merchants = merchantsRes.merchants;
 
     const lunch = hour >= 11 && hour <= 14;
     const evening = hour >= 17 && hour <= 20;
@@ -169,5 +170,5 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
       // no-op storage; ensure no lat/lon in returned payload
     }
 
-    return { context, resolvedCity: city, locality, merchants };
+    return { context, resolvedCity: city, locality, merchants, merchantsError: merchantsRes.error };
   });
