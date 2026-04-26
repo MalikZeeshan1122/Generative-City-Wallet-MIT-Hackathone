@@ -17,6 +17,9 @@ import {
   subscribeStorage,
   toStoredOffer,
   type StoredOffer,
+  patchRequestStatus,
+  setRequestStatus,
+  DEFAULT_REQUEST_STATUS,
 } from "@/lib/wallet-storage";
 
 type LiveOffer = {
@@ -37,7 +40,8 @@ type Status =
   | { kind: "generating"; city: string; total: number; done: number }
   | { kind: "ready"; city: string }
   | { kind: "denied"; reason: string }
-  | { kind: "error"; reason: string };
+  | { kind: "error"; reason: string }
+  | { kind: "recomputing"; reason: string };
 
 const QUICK_CITIES: { label: string; lat: number; lon: number; emoji: string }[] = [
   { label: "Berlin", lat: 52.52, lon: 13.405, emoji: "🇩🇪" },
@@ -132,16 +136,14 @@ export function LiveOffersExperience() {
     // specific server-side input.
     const consent = typeof window !== "undefined" ? getConsent() : undefined;
 
-    // If location consent is withdrawn, we cannot meaningfully fetch nearby
-    // merchants. Bail with a helpful message instead of pretending.
-    if (consent && !consent.location) {
-      setStatus({
-        kind: "denied",
-        reason:
-          "Location consent is off. Re-enable it in the Privacy panel below to see live nearby offers.",
-      });
-      return;
-    }
+    // Mark each request as "running" or "skipped" upfront so the Privacy
+    // panel can show per-toggle indicators while requests are in-flight.
+    setRequestStatus({
+      weather: consent?.weather === false ? "skipped" : "running",
+      geocoding: consent?.location === false ? "skipped" : "running",
+      overpass: consent?.location === false ? "skipped" : "running",
+      intent: consent?.movement === false ? "skipped" : "running",
+    });
 
     try {
       const live = await fetchLiveContext({
@@ -161,6 +163,14 @@ export function LiveOffersExperience() {
         },
       });
       if (runId !== cancelRef.current) return;
+
+      // Reflect what actually happened on the server.
+      patchRequestStatus({
+        weather: live.requestStatus?.weather ?? (consent?.weather === false ? "skipped" : "ran"),
+        geocoding: live.requestStatus?.geocoding ?? (consent?.location === false ? "skipped" : "ran"),
+        overpass: live.requestStatus?.overpass ?? (consent?.location === false ? "fallback" : "ran"),
+        intent: live.requestStatus?.intent ?? (consent?.movement === false ? "skipped" : "ran"),
+      });
 
       setContext(live.context);
       const cityName = live.context.city || label || "your city";
@@ -297,6 +307,11 @@ export function LiveOffersExperience() {
       setStatus({ kind: "ready", city: cityName });
     } catch (e) {
       if (runId !== cancelRef.current) return;
+      patchRequestStatus({
+        weather: "failed",
+        geocoding: "failed",
+        overpass: "failed",
+      });
       setStatus({
         kind: "error",
         reason: e instanceof Error ? e.message : "Could not load live context.",
@@ -347,9 +362,34 @@ export function LiveOffersExperience() {
     return subscribeStorage(() => {
       const next = JSON.stringify(getConsent());
       if (next === lastConsent) return;
+      const prev = JSON.parse(lastConsent) as ReturnType<typeof getConsent>;
+      const now = JSON.parse(next) as ReturnType<typeof getConsent>;
+      const changed = (Object.keys(now) as (keyof typeof now)[]).filter(
+        (k) => prev[k] !== now[k]
+      );
       lastConsent = next;
       if (lastCoords) {
+        // Show a brief "Recomputing offers…" banner so the UI explicitly
+        // reflects that fresh offers are being generated for the new
+        // consent state.
+        const label = changed
+          .map((k) => `${k} ${now[k] ? "on" : "off"}`)
+          .join(" · ");
+        setStatus({
+          kind: "recomputing",
+          reason: `Consent changed (${label || "signals updated"}) — recomputing offers with the new inputs…`,
+        });
         runWithCoords(lastCoords.lat, lastCoords.lon);
+      } else {
+        // No coords yet — at least reset the request status so the per-toggle
+        // indicators show "skipped" for newly-disabled signals.
+        setRequestStatus({
+          ...DEFAULT_REQUEST_STATUS,
+          weather: now.weather ? "idle" : "skipped",
+          geocoding: now.location ? "idle" : "skipped",
+          overpass: now.location ? "idle" : "skipped",
+          intent: now.movement ? "idle" : "skipped",
+        });
       }
     });
   }, [lastCoords, runWithCoords]);
