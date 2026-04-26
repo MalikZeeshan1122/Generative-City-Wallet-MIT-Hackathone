@@ -14,6 +14,7 @@ import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as MerchantRouteImport } from './routes/merchant'
 import { Route as DemoRouteImport } from './routes/demo'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as RedeemTokenRouteImport } from './routes/redeem.$token'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 
 const WalletRoute = WalletRouteImport.update({
@@ -41,6 +42,11 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RedeemTokenRoute = RedeemTokenRouteImport.update({
+  id: '/redeem/$token',
+  path: '/redeem/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiHealthRoute = ApiHealthRouteImport.update({
   id: '/api/health',
   path: '/api/health',
@@ -54,6 +60,7 @@ export interface FileRoutesByFullPath {
   '/privacy': typeof PrivacyRoute
   '/wallet': typeof WalletRoute
   '/api/health': typeof ApiHealthRoute
+  '/redeem/$token': typeof RedeemTokenRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -62,6 +69,7 @@ export interface FileRoutesByTo {
   '/privacy': typeof PrivacyRoute
   '/wallet': typeof WalletRoute
   '/api/health': typeof ApiHealthRoute
+  '/redeem/$token': typeof RedeemTokenRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -71,6 +79,7 @@ export interface FileRoutesById {
   '/privacy': typeof PrivacyRoute
   '/wallet': typeof WalletRoute
   '/api/health': typeof ApiHealthRoute
+  '/redeem/$token': typeof RedeemTokenRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -81,8 +90,16 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/wallet'
     | '/api/health'
+    | '/redeem/$token'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/demo' | '/merchant' | '/privacy' | '/wallet' | '/api/health'
+  to:
+    | '/'
+    | '/demo'
+    | '/merchant'
+    | '/privacy'
+    | '/wallet'
+    | '/api/health'
+    | '/redeem/$token'
   id:
     | '__root__'
     | '/'
@@ -91,6 +108,7 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/wallet'
     | '/api/health'
+    | '/redeem/$token'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -100,6 +118,7 @@ export interface RootRouteChildren {
   PrivacyRoute: typeof PrivacyRoute
   WalletRoute: typeof WalletRoute
   ApiHealthRoute: typeof ApiHealthRoute
+  RedeemTokenRoute: typeof RedeemTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -139,6 +158,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/redeem/$token': {
+      id: '/redeem/$token'
+      path: '/redeem/$token'
+      fullPath: '/redeem/$token'
+      preLoaderRoute: typeof RedeemTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/health': {
       id: '/api/health'
       path: '/api/health'
@@ -156,6 +182,7 @@ const rootRouteChildren: RootRouteChildren = {
   PrivacyRoute: PrivacyRoute,
   WalletRoute: WalletRoute,
   ApiHealthRoute: ApiHealthRoute,
+  RedeemTokenRoute: RedeemTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
