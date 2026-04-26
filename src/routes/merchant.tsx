@@ -421,7 +421,17 @@ function Merchant() {
 
   function regenerateForSelected() {
     log("info", "Regenerating offer for currently selected merchant…");
+    bumpAnalytics(currentMerchantKey(), ctx.nearbyMerchant.name, ctx.nearbyMerchant.category, "regenerated");
     generateForContext(ctx);
+  }
+
+  function acceptCurrent() {
+    bumpAnalytics(currentMerchantKey(), ctx.nearbyMerchant.name, ctx.nearbyMerchant.category, "accepted");
+    log("ok", `Accepted offer for ${ctx.nearbyMerchant.name}.`);
+  }
+  function dismissCurrent() {
+    bumpAnalytics(currentMerchantKey(), ctx.nearbyMerchant.name, ctx.nearbyMerchant.category, "dismissed");
+    log("warn", `Dismissed offer for ${ctx.nearbyMerchant.name}.`);
   }
 
   function applyManualPlace() {
