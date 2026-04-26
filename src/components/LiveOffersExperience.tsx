@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Link } from "@tanstack/react-router";
-import { fetchLiveContext } from "../server/live-context";
+import { fetchLiveContext, clearGeocodeCache } from "../server/live-context";
+import type { LiveContextResult } from "../server/live-context";
 import { generateOffer } from "@/server/generate-offer";
 import { DEFAULT_MERCHANT_RULE, type CityContext, type GeneratedOffer, type NearbyMerchant } from "@/lib/context-types";
 import { WorldMapPicker } from "@/components/WorldMapPicker";
@@ -116,6 +117,11 @@ export function LiveOffersExperience() {
   const [genStates, setGenStates] = useState<Record<string, GenState>>({});
   const [debugOpen, setDebugOpen] = useState(false);
   const [debugLog, setDebugLog] = useState<DebugEntry[]>([]);
+  // Latest raw + sanitized geocoding payload from the server, used by the
+  // geocoding debug drawer so the user can see exactly what Nominatim
+  // returned and what `toLatin` made of it.
+  const [geocoding, setGeocoding] = useState<LiveContextResult["geocoding"] | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
   // Track failed/timed-out attempts per merchant so the retry button only
   // re-runs generation for cards that actually need it.
   const [failedMerchants, setFailedMerchants] = useState<NearbyMerchant[]>([]);
@@ -328,6 +334,7 @@ export function LiveOffersExperience() {
       setLastContextSnapshot(live.context);
       setContextExpiresAt(live.expiresAt ?? null);
       setContextCacheHit(live.cached ?? null);
+      setGeocoding(live.geocoding ?? null);
 
       // Record this regeneration attempt in the debug log: exact context
       // inputs used, cache hit/miss, consent + per-request skips.
@@ -603,6 +610,34 @@ export function LiveOffersExperience() {
     });
   }, [privacyMode]);
 
+  // Clear the server-side live-context cache and immediately re-run with the
+  // last coords so the next response comes from a fresh reverse-geocode +
+  // weather + Overpass call (no cache).
+  const handleClearGeocodeCache = useCallback(async () => {
+    if (clearingCache) return;
+    setClearingCache(true);
+    try {
+      const r = await clearGeocodeCache();
+      pushDebug({
+        kind: "refresh",
+        summary: `Geocode cache cleared (${r?.cleared ?? 0} entries)`,
+        cache: "bypass",
+      });
+      toast.success("Geocode cache cleared", {
+        description: `${r?.cleared ?? 0} entr${(r?.cleared ?? 0) === 1 ? "y" : "ies"} dropped. Re-fetching live context…`,
+      });
+      if (lastCoords) {
+        await runWithCoords(lastCoords.lat, lastCoords.lon);
+      }
+    } catch (e) {
+      toast.error("Could not clear cache", {
+        description: e instanceof Error ? e.message : String(e),
+      });
+    } finally {
+      setClearingCache(false);
+    }
+  }, [clearingCache, lastCoords, runWithCoords]);
+
   const isWorking =
     status.kind === "locating" ||
     status.kind === "fetching-context" ||
@@ -696,6 +731,45 @@ export function LiveOffersExperience() {
             value={context ? `${context.weekday} ${String(context.hour).padStart(2, "0")}:00` : "—"}
           />
         </div>
+
+        {/* Resolved city preview — shows the toLatin-cleaned English city
+            name so the user can confirm we picked the right place (e.g.
+            "Bahawalpur" instead of "ضلع بہاولپور") and re-run the offer
+            pipeline against it. Hidden until we actually have a city. */}
+        {context?.city && context.city !== "your city" && context.city !== "your area" && (
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-brand/30 bg-brand-soft/60 px-4 py-3 text-sm text-foreground shadow-card sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-brand">
+                Resolved city (English)
+              </p>
+              <p className="mt-0.5 truncate font-display text-lg font-semibold text-foreground">
+                📍 {context.city}
+                {context.locality && (
+                  <span className="ml-2 text-sm font-normal text-muted-foreground">
+                    · {context.locality}
+                  </span>
+                )}
+              </p>
+              {geocoding?.picked?.city && geocoding.picked.city !== context.city && (
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Original: <span className="font-mono">{geocoding.picked.city}</span> → sanitized to{" "}
+                  <span className="font-mono">{context.city}</span>
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!lastCoords) return;
+                runWithCoords(lastCoords.lat, lastCoords.lon, context.city);
+              }}
+              disabled={!lastCoords || isWorking}
+              className="shrink-0 rounded-md bg-gradient-brand px-3 py-2 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95 active:scale-[0.98] disabled:opacity-60"
+            >
+              ✓ Use this city
+            </button>
+          </div>
+        )}
 
         {/* Auto-refresh + privacy explainer strip */}
         {(lastRunAt || privacyMode) && (
@@ -887,28 +961,43 @@ export function LiveOffersExperience() {
 
         {/* Debug drawer — exact context inputs + cache + skips per attempt. */}
         <div className="mt-4">
-          <button
-            type="button"
-            onClick={() => setDebugOpen((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
-            aria-expanded={debugOpen}
-          >
-            🪲 {debugOpen ? "Hide debug" : "Show debug"}
-            <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
-              {debugLog.length}
-            </span>
-            {contextCacheHit !== null && (
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                  contextCacheHit ? "bg-success/15 text-success" : "bg-brand-soft text-brand"
-                }`}
-              >
-                {contextCacheHit ? "cache hit" : "cache miss"}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDebugOpen((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+              aria-expanded={debugOpen}
+            >
+              🪲 {debugOpen ? "Hide debug" : "Show debug"}
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
+                {debugLog.length}
               </span>
-            )}
-          </button>
+              {contextCacheHit !== null && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    contextCacheHit ? "bg-success/15 text-success" : "bg-brand-soft text-brand"
+                  }`}
+                >
+                  {contextCacheHit ? "cache hit" : "cache miss"}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleClearGeocodeCache}
+              disabled={clearingCache || isWorking}
+              title="Drop the server-side live-context cache so the next request re-runs reverse geocoding"
+              className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-60"
+            >
+              🧹 {clearingCache ? "Clearing…" : "Clear geocode cache"}
+            </button>
+          </div>
           {debugOpen && (
-            <DebugDrawer entries={debugLog} onClear={() => { clearDebugLog(); setDebugLog([]); }} />
+            <DebugDrawer
+              entries={debugLog}
+              geocoding={geocoding}
+              onClear={() => { clearDebugLog(); setDebugLog([]); }}
+            />
           )}
         </div>
 
@@ -1232,7 +1321,15 @@ function SourceBadge({ source }: { source: string }) {
 // Renders a chronological log of every regeneration attempt. Each entry shows
 // the exact context inputs the engine saw, whether it hit the live-context
 // cache, and which consent-gated requests were skipped.
-function DebugDrawer({ entries, onClear }: { entries: DebugEntry[]; onClear: () => void }) {
+function DebugDrawer({
+  entries,
+  geocoding,
+  onClear,
+}: {
+  entries: DebugEntry[];
+  geocoding?: LiveContextResult["geocoding"] | null;
+  onClear: () => void;
+}) {
   return (
     <div className="mt-3 rounded-xl border border-border bg-card p-4 shadow-card">
       <div className="mb-3 flex items-center justify-between">
@@ -1246,6 +1343,62 @@ function DebugDrawer({ entries, onClear }: { entries: DebugEntry[]; onClear: () 
           Clear
         </button>
       </div>
+
+      {/* Geocoding panel — exposes the raw Nominatim response fields the
+          server actually saw plus the toLatin-sanitized values so we can
+          debug "wrong city" issues without round-tripping the API. */}
+      {geocoding && (
+        <details className="mb-3 rounded-md border border-border bg-background/50 p-2.5 text-[11px]" open>
+          <summary className="cursor-pointer font-display text-[11px] font-semibold uppercase tracking-widest text-brand">
+            🛰 Geocoding (raw + sanitized)
+          </summary>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                Picked (raw from Nominatim)
+              </p>
+              <p className="mt-0.5 font-mono text-foreground">
+                city: {geocoding.picked?.city ?? "—"}
+              </p>
+              <p className="font-mono text-foreground">
+                locality: {geocoding.picked?.locality ?? "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                Sanitized (toLatin output)
+              </p>
+              <p className="mt-0.5 font-mono text-foreground">
+                city: {geocoding.sanitized?.city || "—"}
+              </p>
+              <p className="font-mono text-foreground">
+                locality: {geocoding.sanitized?.locality || "—"}
+              </p>
+            </div>
+          </div>
+          {geocoding.raw?.namedetails && Object.keys(geocoding.raw.namedetails).length > 0 && (
+            <div className="mt-2">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                namedetails
+              </p>
+              <pre className="mt-0.5 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-secondary/40 p-2 font-mono text-[10px] text-foreground">
+                {JSON.stringify(geocoding.raw.namedetails, null, 2)}
+              </pre>
+            </div>
+          )}
+          {geocoding.raw?.address && Object.keys(geocoding.raw.address).length > 0 && (
+            <div className="mt-2">
+              <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                address
+              </p>
+              <pre className="mt-0.5 max-h-32 overflow-auto whitespace-pre-wrap rounded bg-secondary/40 p-2 font-mono text-[10px] text-foreground">
+                {JSON.stringify(geocoding.raw.address, null, 2)}
+              </pre>
+            </div>
+          )}
+        </details>
+      )}
+
       {entries.length === 0 ? (
         <p className="text-xs text-muted-foreground">
           No regeneration attempts yet. Toggle a consent switch or pick a city to see live entries.

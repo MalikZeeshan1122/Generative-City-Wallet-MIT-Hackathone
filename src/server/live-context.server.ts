@@ -62,7 +62,7 @@ const CATEGORY_MAP: Record<string, string> = {
  * only ASCII letters/digits/spaces/common punctuation and collapses
  * whitespace, returning "" if nothing usable remains.
  */
-function toLatin(s: string | undefined | null): string {
+export function toLatin(s: string | undefined | null): string {
   if (!s) return "";
   // Decompose accented Latin (é → e + ́) so the diacritics fall in
   // the combining range and are dropped, but plain Latin survives.
@@ -73,6 +73,31 @@ function toLatin(s: string | undefined | null): string {
     .replace(/\s+/g, " ")
     .trim();
   return cleaned;
+}
+
+/**
+ * Pick the best English-language name from a Nominatim response. Nominatim
+ * with `accept-language=en` usually returns English in `address.city` etc.,
+ * but for places where no localized English variant exists in OSM the field
+ * still comes back in the local script. `namedetails=1` adds an explicit
+ * `name:en` alt-name we can prefer when present, then we fall back to the
+ * localized address fields and run them through `toLatin` as a final
+ * safety net.
+ *
+ * Returns `""` if nothing Latin can be salvaged — callers should then use
+ * a generic placeholder ("your city") instead of showing junk.
+ */
+export function pickEnglishName(
+  candidates: Array<string | undefined | null>
+): string {
+  for (const c of candidates) {
+    if (!c) continue;
+    const cleaned = toLatin(c);
+    // Require at least 2 Latin word chars so we don't accept stray
+    // punctuation like "-" or a single residual letter.
+    if (cleaned && /[A-Za-z]{2,}/.test(cleaned)) return cleaned;
+  }
+  return "";
 }
 
 /**
@@ -321,6 +346,18 @@ export type LiveContextResult = {
     overpass: "ran" | "skipped" | "failed" | "fallback";
     intent: "ran" | "skipped";
   };
+  // Raw + sanitized geocoding payload exposed for the geocoding debug
+  // drawer. `raw` holds the subset of Nominatim fields we actually used
+  // (address + namedetails) so the UI can show them without having to
+  // re-fetch.
+  geocoding?: {
+    raw?: {
+      address?: Record<string, string>;
+      namedetails?: Record<string, string>;
+    };
+    picked?: { city?: string; locality?: string };
+    sanitized?: { city: string; locality?: string };
+  };
   // TTL metadata so the client can schedule a refresh ~30s before expiry
   // instead of polling on a fixed interval.
   cached: boolean;
@@ -337,6 +374,19 @@ const CONTEXT_TTL_MS = 5 * 60 * 1000; // 5 minutes
 type CacheEntry = { storedAt: number; result: LiveContextResult };
 const contextCache = new Map<string, CacheEntry>();
 const MAX_CACHE_ENTRIES = 32;
+
+/**
+ * Drop every cached live-context entry. The next `computeLiveContext` call
+ * for any coords will re-run reverse geocoding (and weather + Overpass)
+ * instead of returning a cached value. Exposed via the `clearGeocodeCache`
+ * server function so the UI can offer a "Clear geocode cache" action when
+ * the user wants to force-refresh after toggling consent or moving.
+ */
+export function clearLiveContextCache(): { cleared: number } {
+  const n = contextCache.size;
+  contextCache.clear();
+  return { cleared: n };
+}
 
 function cacheKey(d: LiveContextInput): string {
   const lat = Math.round(d.lat * 1000) / 1000;
@@ -388,8 +438,10 @@ export async function computeLiveContext(data: LiveContextInput): Promise<LiveCo
     const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`;
     // 2) Reverse geocode for city name. `accept-language=en` forces the
     // service to return Latin/English place names instead of the local
-    // script (e.g. "Bahawalpur" instead of "ضلع بہاولپور").
-    const geoUrl = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=14&accept-language=en`;
+    // script (e.g. "Bahawalpur" instead of "ضلع بہاولپور"). `namedetails=1`
+    // additionally returns the `name:en` alt-name so we can prefer an
+    // explicit English variant when one exists.
+    const geoUrl = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&zoom=14&accept-language=en&namedetails=1`;
 
     let tempC = 14;
     let code = 1;
@@ -416,6 +468,7 @@ export async function computeLiveContext(data: LiveContextInput): Promise<LiveCo
 
     let city = "your city";
     let locality: string | undefined;
+    let geocodingDebug: LiveContextResult["geocoding"] = undefined;
     if (allowLocation) {
       try {
         const r = await fetch(geoUrl, {
@@ -430,14 +483,37 @@ export async function computeLiveContext(data: LiveContextInput): Promise<LiveCo
         if (r.ok) {
           const j = await r.json();
           const a = j.address ?? {};
-          // Pick a name and strip any non-Latin characters as a final
-          // safety net (some Nominatim entries mix scripts).
-          const rawCity =
-            a.city || a.town || a.village || a.municipality || a.county || city;
-          const rawLocality =
-            a.suburb || a.neighbourhood || a.quarter || a.city_district;
-          city = toLatin(rawCity) || city;
-          locality = rawLocality ? toLatin(rawLocality) || undefined : undefined;
+          const nd = j.namedetails ?? {};
+          // Prefer an explicit `name:en` alt-name (set on most major
+          // places), then fall back to the localized address fields.
+          // pickEnglishName runs each candidate through toLatin and
+          // skips anything that doesn't yield real Latin words.
+          const cityCandidates = [
+            nd["name:en"],
+            a.city,
+            a.town,
+            a.village,
+            a.municipality,
+            a.county,
+          ];
+          const localityCandidates = [
+            a.suburb,
+            a.neighbourhood,
+            a.quarter,
+            a.city_district,
+          ];
+          const sanitizedCity = pickEnglishName(cityCandidates);
+          const sanitizedLocality = pickEnglishName(localityCandidates);
+          city = sanitizedCity || city;
+          locality = sanitizedLocality || undefined;
+          geocodingDebug = {
+            raw: { address: a, namedetails: nd },
+            picked: {
+              city: cityCandidates.find((c) => !!c) ?? undefined,
+              locality: localityCandidates.find((c) => !!c) ?? undefined,
+            },
+            sanitized: { city, locality },
+          };
           requestStatus.geocoding = "ran";
         } else {
           requestStatus.geocoding = "failed";
@@ -530,6 +606,7 @@ export async function computeLiveContext(data: LiveContextInput): Promise<LiveCo
       densitySignals: merchantsRes.densitySignals,
       consentApplied: { location: allowLocation, weather: allowWeather, movement: allowMovement },
       requestStatus,
+      geocoding: geocodingDebug,
       cached: false,
       cacheAgeMs: 0,
       ttlMs: CONTEXT_TTL_MS,

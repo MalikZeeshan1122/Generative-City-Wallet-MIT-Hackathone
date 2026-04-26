@@ -17,3 +17,15 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
     const { computeLiveContext } = await import("./live-context.server");
     return computeLiveContext(data);
   });
+
+/**
+ * Server function exposed to the client: drops every cached live-context
+ * entry so the next `fetchLiveContext` call re-runs reverse geocoding,
+ * weather, and Overpass against the live upstream APIs. The UI surfaces
+ * this as the "Clear geocode cache" button in the debug drawer.
+ */
+export const clearGeocodeCache = createServerFn({ method: "POST" })
+  .handler(async (): Promise<{ cleared: number }> => {
+    const { clearLiveContextCache } = await import("./live-context.server");
+    return clearLiveContextCache();
+  });
