@@ -227,6 +227,11 @@ function Merchant() {
   const [offerLoading, setOfferLoading] = useState(false);
   const [analytics, setAnalytics] = useState<Analytics>(persistedAnalytics);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const persistedPdfPrefs = useMemo(loadPdfPrefs, []);
+  const [pdfPrefs, setPdfPrefs] = useState<PdfPrefs>(persistedPdfPrefs);
+
+  // Persist PDF prefs whenever they change
+  useEffect(() => { savePdfPrefs(pdfPrefs); }, [pdfPrefs]);
 
   // Activity log
   const [logs, setLogs] = useState<LogEntry[]>([]);
