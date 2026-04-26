@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import type { CityContext, WeatherCondition } from "@/lib/context-types";
+import type { CityContext, NearbyMerchant, WeatherCondition } from "@/lib/context-types";
 
 function mapWeatherCode(code: number, tempC: number): WeatherCondition {
   // Open-Meteo WMO weather codes
@@ -14,10 +14,69 @@ function weekdayShort(d: Date): string {
   return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()];
 }
 
+// Haversine distance in meters
+function distanceMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 6371000;
+  const toRad = (x: number) => (x * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return Math.round(2 * R * Math.asin(Math.sqrt(a)));
+}
+
+const CATEGORY_MAP: Record<string, string> = {
+  cafe: "café",
+  restaurant: "restaurant",
+  fast_food: "quick bite",
+  bakery: "bakery",
+  bar: "bar",
+  pub: "pub",
+  ice_cream: "ice cream",
+  food_court: "food court",
+};
+
+async function fetchNearbyMerchants(lat: number, lon: number, radiusM: number): Promise<NearbyMerchant[]> {
+  const query = `[out:json][timeout:8];(
+    node["amenity"~"cafe|restaurant|fast_food|bakery|bar|pub|ice_cream"](around:${radiusM},${lat},${lon});
+  );out body 30;`;
+  try {
+    const r = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: "data=" + encodeURIComponent(query),
+    });
+    if (!r.ok) return [];
+    const j = await r.json();
+    const elems: any[] = j.elements ?? [];
+    const list: NearbyMerchant[] = elems
+      .filter((e) => e.tags?.name)
+      .map((e) => {
+        const amenity = e.tags?.amenity ?? "cafe";
+        const dist = distanceMeters(lat, lon, e.lat, e.lon);
+        return {
+          id: String(e.id),
+          name: e.tags.name as string,
+          category: CATEGORY_MAP[amenity] ?? amenity,
+          distanceM: dist,
+          // pseudo-density derived from id hash for stable demo signal
+          transactionDensity: Math.max(0.1, Math.min(0.9, ((e.id % 100) / 100))),
+        };
+      })
+      .sort((a, b) => a.distanceM - b.distanceM)
+      .slice(0, 8);
+    return list;
+  } catch (e) {
+    console.error("overpass fetch failed", e);
+    return [];
+  }
+}
+
 export const fetchLiveContext = createServerFn({ method: "POST" })
-  .inputValidator((d: { lat: number; lon: number }) => d)
-  .handler(async ({ data }): Promise<{ context: CityContext; resolvedCity: string; locality?: string }> => {
-    const { lat, lon } = data;
+  .inputValidator((d: { lat: number; lon: number; radiusM?: number; privacyMode?: boolean }) => d)
+  .handler(async ({ data }): Promise<{ context: CityContext; resolvedCity: string; locality?: string; merchants: NearbyMerchant[] }> => {
+    const { lat, lon, radiusM = 400, privacyMode = false } = data;
 
     // 1) Live weather (no API key needed)
     const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`;
@@ -60,28 +119,51 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
     const weekday = weekdayShort(localNow);
     const condition = mapWeatherCode(code, tempC);
 
-    // Synthesize a plausible nearby merchant + density signal from time of day
+    // Real nearby merchants from OpenStreetMap (Overpass)
+    const merchants = await fetchNearbyMerchants(lat, lon, radiusM);
+
     const lunch = hour >= 11 && hour <= 14;
     const evening = hour >= 17 && hour <= 20;
-    const density = lunch ? 0.22 : evening ? 0.35 : hour < 9 ? 0.15 : 0.55;
-    const merchantName = locality ? `Café ${locality.split(" ")[0]}` : `Café ${city.split(" ")[0]}`;
+    const fallbackDensity = lunch ? 0.22 : evening ? 0.35 : hour < 9 ? 0.15 : 0.55;
+
+    const top = merchants[0];
+    const inventoryNote =
+      condition === "cold" || condition === "rain"
+        ? "Fresh batch of warm drinks just brewed"
+        : "Fresh pastries out of the oven";
+
+    const nearbyMerchant = top
+      ? {
+          name: top.name,
+          category: top.category,
+          distanceM: top.distanceM,
+          transactionDensity: top.transactionDensity,
+          inventoryNote,
+        }
+      : {
+          name: locality ? `Café ${locality.split(" ")[0]}` : `Café ${city.split(" ")[0]}`,
+          category: "café",
+          distanceM: 90,
+          transactionDensity: fallbackDensity,
+          inventoryNote,
+        };
 
     const context: CityContext = {
       city,
+      locality,
       tempC,
       condition,
       hour,
       weekday,
       userIntent: "browsing",
-      nearbyMerchant: {
-        name: merchantName,
-        category: "café",
-        distanceM: 90,
-        transactionDensity: density,
-        inventoryNote: condition === "cold" || condition === "rain" ? "Fresh batch of warm drinks just brewed" : "Fresh pastries out of the oven",
-      },
+      nearbyMerchant,
       localEvent: undefined,
     };
 
-    return { context, resolvedCity: city, locality };
+    // Privacy mode: never echo coordinates back, never persist. (We don't store any.)
+    if (privacyMode) {
+      // no-op storage; ensure no lat/lon in returned payload
+    }
+
+    return { context, resolvedCity: city, locality, merchants };
   });
