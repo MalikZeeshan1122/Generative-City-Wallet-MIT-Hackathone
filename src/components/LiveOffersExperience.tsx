@@ -6,6 +6,7 @@ import { generateOffer } from "@/server/generate-offer";
 import { DEFAULT_MERCHANT_RULE, type CityContext, type GeneratedOffer, type NearbyMerchant } from "@/lib/context-types";
 import { WorldMapPicker } from "@/components/WorldMapPicker";
 import { acceptOffer, dismissOffer, recordOffer, type OfferSignal } from "@/server/offers";
+import { composeSignalsClient } from "@/lib/compose-signals";
 import {
   addToHistory,
   addToWallet,
