@@ -13,6 +13,7 @@
 import { composeSignalsClient } from "../src/lib/compose-signals";
 import { fetchLiveContext } from "../src/server/live-context";
 import type { CityContext, NearbyMerchant } from "../src/lib/context-types";
+import { runWithStartContext } from "@tanstack/start-storage-context";
 
 let passed = 0;
 let failed = 0;
