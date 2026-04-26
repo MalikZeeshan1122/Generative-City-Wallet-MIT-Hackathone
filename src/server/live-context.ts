@@ -57,6 +57,52 @@ const CATEGORY_MAP: Record<string, string> = {
 };
 
 /**
+ * Build a deterministic generic merchant pool for the resolved city, used
+ * when location consent is OFF. We intentionally do NOT call Overpass here
+ * (no nearby lookup) — only the city/locality string is in scope. Names are
+ * generic ("Café Stuttgart Mitte") so the UI still feels grounded but never
+ * implies we know the user's exact spot.
+ */
+function cityFallbackMerchants(
+  city: string,
+  locality: string | undefined,
+  hour: number,
+  weekday: string
+): { merchants: NearbyMerchant[]; densitySignals: Record<string, { txnsPerHour: number; baseline: number }> } {
+  const cityShort = (city || "Center").split(",")[0].trim().split(" ")[0] || "Center";
+  const localityShort = locality ? locality.split(" ")[0] : cityShort;
+  // Stable seed from city string so the same city always gets the same pool
+  let seed = 0;
+  for (let i = 0; i < (city + (locality ?? "")).length; i += 1) {
+    seed = (seed * 31 + (city + (locality ?? "")).charCodeAt(i)) >>> 0;
+  }
+  const templates: { suffix: string; category: string; amenitySeed: number }[] = [
+    { suffix: "Café", category: "café", amenitySeed: 11 },
+    { suffix: "Bakery", category: "bakery", amenitySeed: 23 },
+    { suffix: "Bistro", category: "restaurant", amenitySeed: 37 },
+  ];
+  const densitySignals: Record<string, { txnsPerHour: number; baseline: number }> = {};
+  const merchants: NearbyMerchant[] = templates.map((t, i) => {
+    const id = `city-fallback-${i}-${seed}`;
+    const sim = simulatePayoneDensity(seed + t.amenitySeed, hour, weekday);
+    densitySignals[id] = { txnsPerHour: sim.txnsPerHour, baseline: sim.baseline };
+    const name =
+      i === 0
+        ? `${t.suffix} ${localityShort}`
+        : `${t.suffix} ${cityShort}`;
+    return {
+      id,
+      name,
+      category: t.category,
+      // No real distance — symbolic "in your area" value
+      distanceM: 0,
+      transactionDensity: sim.density,
+    };
+  });
+  return { merchants, densitySignals };
+}
+
+/**
  * Simulated Payone transaction-density model.
  *
  * In production this would be wired to the Payone transaction feed (a key DSV
@@ -252,6 +298,12 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
     merchantsError?: string;
     densitySignals: Record<string, { txnsPerHour: number; baseline: number }>;
     consentApplied: { location: boolean; movement: boolean; weather: boolean };
+    requestStatus: {
+      weather: "ran" | "skipped" | "failed";
+      geocoding: "ran" | "skipped" | "failed";
+      overpass: "ran" | "skipped" | "failed" | "fallback";
+      intent: "ran" | "skipped";
+    };
   }> => {
     const { lat, lon, radiusM = 400, privacyMode = false, consent } = data;
     // Default to "all on" so existing callers don't break. Each flag, if false,
@@ -259,6 +311,12 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
     const allowLocation = consent?.location ?? true;
     const allowWeather = consent?.weather ?? true;
     const allowMovement = consent?.movement ?? true;
+    const requestStatus = {
+      weather: "skipped" as "ran" | "skipped" | "failed",
+      geocoding: "skipped" as "ran" | "skipped" | "failed",
+      overpass: "skipped" as "ran" | "skipped" | "failed" | "fallback",
+      intent: (allowMovement ? "ran" : "skipped") as "ran" | "skipped",
+    };
 
     // 1) Live weather (no API key needed)
     const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code&timezone=auto`;
@@ -278,9 +336,13 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
           code = j.current?.weather_code ?? code;
           nowIso = j.current?.time;
           tz = j.timezone;
+          requestStatus.weather = "ran";
+        } else {
+          requestStatus.weather = "failed";
         }
       } catch (e) {
         console.error("weather fetch failed", e);
+        requestStatus.weather = "failed";
       }
     }
 
@@ -294,11 +356,18 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
           const a = j.address ?? {};
           city = a.city || a.town || a.village || a.municipality || a.county || city;
           locality = a.suburb || a.neighbourhood || a.quarter || a.city_district;
+          requestStatus.geocoding = "ran";
+        } else {
+          requestStatus.geocoding = "failed";
         }
       } catch (e) {
         console.error("geocode failed", e);
+        requestStatus.geocoding = "failed";
       }
     } else {
+      // Even with location OFF, we may have a previously-resolved city the
+      // caller passed in via privacyMode flow — but here we have no name,
+      // so we use a friendly area placeholder.
       city = "your area";
     }
 
@@ -307,10 +376,21 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
     const weekday = weekdayShort(localNow);
     const condition: WeatherCondition = allowWeather ? mapWeatherCode(code, tempC) : "warm";
 
-    // Real nearby merchants from OpenStreetMap (Overpass) — only when location consent is granted
-    const merchantsRes = allowLocation
-      ? await fetchNearbyMerchants(lat, lon, radiusM)
-      : { merchants: [] as NearbyMerchant[], densitySignals: {} as Record<string, { txnsPerHour: number; baseline: number }>, error: "Location consent withdrawn — using a generic in-area merchant pool." };
+    // Real nearby merchants from OpenStreetMap (Overpass) — only when location
+    // consent is granted. Otherwise build a generic city-wide pool so the
+    // experience still feels grounded ("Café Stuttgart Mitte") without ever
+    // doing a proximity lookup.
+    let merchantsRes: { merchants: NearbyMerchant[]; densitySignals: Record<string, { txnsPerHour: number; baseline: number }>; error?: string };
+    if (allowLocation) {
+      merchantsRes = await fetchNearbyMerchants(lat, lon, radiusM);
+      requestStatus.overpass = merchantsRes.error ? "failed" : "ran";
+    } else {
+      merchantsRes = {
+        ...cityFallbackMerchants(city, locality, new Date().getHours(), weekdayShort(new Date())),
+        error: "Location consent withdrawn — showing a generic in-area pool (no nearby lookup).",
+      };
+      requestStatus.overpass = "fallback";
+    }
     const merchants = merchantsRes.merchants;
 
     const lunch = hour >= 11 && hour <= 14;
@@ -367,5 +447,6 @@ export const fetchLiveContext = createServerFn({ method: "POST" })
       merchantsError: merchantsRes.error,
       densitySignals: merchantsRes.densitySignals,
       consentApplied: { location: allowLocation, weather: allowWeather, movement: allowMovement },
+      requestStatus,
     };
   });
