@@ -13,6 +13,7 @@ import {
 import { generateOffer } from "@/server/generate-offer";
 import { fetchLiveContext } from "@/server/live-context";
 import { logEvent } from "@/server/log-event";
+import { MerchantStatsPanel } from "@/components/MerchantStatsPanel";
 import { z } from "zod";
 
 /* ===== Input validation schemas (defence in depth — also runs server-side via the offer fn) ===== */
@@ -1046,6 +1047,11 @@ function Merchant() {
             <span className="text-sm font-medium">{active ? "Live · generating" : "Paused"}</span>
             <button onClick={() => setActive(!active)} className="rounded-md border border-border px-2 py-1 text-xs">{active ? "Pause" : "Resume"}</button>
           </div>
+        </div>
+
+        {/* LIVE MERCHANT DASHBOARD: aggregate accept/redeem rates + revenue uplift */}
+        <div className="mt-6">
+          <MerchantStatsPanel merchantName={ctx.nearbyMerchant.name} />
         </div>
 
         {/* ERROR SUMMARY PANEL — recent validation + server-call failures */}

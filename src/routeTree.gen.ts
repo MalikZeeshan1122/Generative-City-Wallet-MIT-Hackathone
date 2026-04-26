@@ -14,6 +14,8 @@ import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as MerchantRouteImport } from './routes/merchant'
 import { Route as DemoRouteImport } from './routes/demo'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as RedeemTokenRouteImport } from './routes/redeem.$token'
+import { Route as MerchantScanRouteImport } from './routes/merchant.scan'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 
 const WalletRoute = WalletRouteImport.update({
@@ -41,6 +43,16 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RedeemTokenRoute = RedeemTokenRouteImport.update({
+  id: '/redeem/$token',
+  path: '/redeem/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MerchantScanRoute = MerchantScanRouteImport.update({
+  id: '/scan',
+  path: '/scan',
+  getParentRoute: () => MerchantRoute,
+} as any)
 const ApiHealthRoute = ApiHealthRouteImport.update({
   id: '/api/health',
   path: '/api/health',
@@ -50,27 +62,33 @@ const ApiHealthRoute = ApiHealthRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/demo': typeof DemoRoute
-  '/merchant': typeof MerchantRoute
+  '/merchant': typeof MerchantRouteWithChildren
   '/privacy': typeof PrivacyRoute
   '/wallet': typeof WalletRoute
   '/api/health': typeof ApiHealthRoute
+  '/merchant/scan': typeof MerchantScanRoute
+  '/redeem/$token': typeof RedeemTokenRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/demo': typeof DemoRoute
-  '/merchant': typeof MerchantRoute
+  '/merchant': typeof MerchantRouteWithChildren
   '/privacy': typeof PrivacyRoute
   '/wallet': typeof WalletRoute
   '/api/health': typeof ApiHealthRoute
+  '/merchant/scan': typeof MerchantScanRoute
+  '/redeem/$token': typeof RedeemTokenRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/demo': typeof DemoRoute
-  '/merchant': typeof MerchantRoute
+  '/merchant': typeof MerchantRouteWithChildren
   '/privacy': typeof PrivacyRoute
   '/wallet': typeof WalletRoute
   '/api/health': typeof ApiHealthRoute
+  '/merchant/scan': typeof MerchantScanRoute
+  '/redeem/$token': typeof RedeemTokenRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -81,8 +99,18 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/wallet'
     | '/api/health'
+    | '/merchant/scan'
+    | '/redeem/$token'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/demo' | '/merchant' | '/privacy' | '/wallet' | '/api/health'
+  to:
+    | '/'
+    | '/demo'
+    | '/merchant'
+    | '/privacy'
+    | '/wallet'
+    | '/api/health'
+    | '/merchant/scan'
+    | '/redeem/$token'
   id:
     | '__root__'
     | '/'
@@ -91,15 +119,18 @@ export interface FileRouteTypes {
     | '/privacy'
     | '/wallet'
     | '/api/health'
+    | '/merchant/scan'
+    | '/redeem/$token'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DemoRoute: typeof DemoRoute
-  MerchantRoute: typeof MerchantRoute
+  MerchantRoute: typeof MerchantRouteWithChildren
   PrivacyRoute: typeof PrivacyRoute
   WalletRoute: typeof WalletRoute
   ApiHealthRoute: typeof ApiHealthRoute
+  RedeemTokenRoute: typeof RedeemTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -139,6 +170,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/redeem/$token': {
+      id: '/redeem/$token'
+      path: '/redeem/$token'
+      fullPath: '/redeem/$token'
+      preLoaderRoute: typeof RedeemTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/merchant/scan': {
+      id: '/merchant/scan'
+      path: '/scan'
+      fullPath: '/merchant/scan'
+      preLoaderRoute: typeof MerchantScanRouteImport
+      parentRoute: typeof MerchantRoute
+    }
     '/api/health': {
       id: '/api/health'
       path: '/api/health'
@@ -149,13 +194,26 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface MerchantRouteChildren {
+  MerchantScanRoute: typeof MerchantScanRoute
+}
+
+const MerchantRouteChildren: MerchantRouteChildren = {
+  MerchantScanRoute: MerchantScanRoute,
+}
+
+const MerchantRouteWithChildren = MerchantRoute._addFileChildren(
+  MerchantRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DemoRoute: DemoRoute,
-  MerchantRoute: MerchantRoute,
+  MerchantRoute: MerchantRouteWithChildren,
   PrivacyRoute: PrivacyRoute,
   WalletRoute: WalletRoute,
   ApiHealthRoute: ApiHealthRoute,
+  RedeemTokenRoute: RedeemTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
