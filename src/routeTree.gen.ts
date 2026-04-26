@@ -9,12 +9,18 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as WalletRouteImport } from './routes/wallet'
 import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as MerchantRouteImport } from './routes/merchant'
 import { Route as DemoRouteImport } from './routes/demo'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 
+const WalletRoute = WalletRouteImport.update({
+  id: '/wallet',
+  path: '/wallet',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PrivacyRoute = PrivacyRouteImport.update({
   id: '/privacy',
   path: '/privacy',
@@ -46,6 +52,7 @@ export interface FileRoutesByFullPath {
   '/demo': typeof DemoRoute
   '/merchant': typeof MerchantRoute
   '/privacy': typeof PrivacyRoute
+  '/wallet': typeof WalletRoute
   '/api/health': typeof ApiHealthRoute
 }
 export interface FileRoutesByTo {
@@ -53,6 +60,7 @@ export interface FileRoutesByTo {
   '/demo': typeof DemoRoute
   '/merchant': typeof MerchantRoute
   '/privacy': typeof PrivacyRoute
+  '/wallet': typeof WalletRoute
   '/api/health': typeof ApiHealthRoute
 }
 export interface FileRoutesById {
@@ -61,14 +69,28 @@ export interface FileRoutesById {
   '/demo': typeof DemoRoute
   '/merchant': typeof MerchantRoute
   '/privacy': typeof PrivacyRoute
+  '/wallet': typeof WalletRoute
   '/api/health': typeof ApiHealthRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/demo' | '/merchant' | '/privacy' | '/api/health'
+  fullPaths:
+    | '/'
+    | '/demo'
+    | '/merchant'
+    | '/privacy'
+    | '/wallet'
+    | '/api/health'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/demo' | '/merchant' | '/privacy' | '/api/health'
-  id: '__root__' | '/' | '/demo' | '/merchant' | '/privacy' | '/api/health'
+  to: '/' | '/demo' | '/merchant' | '/privacy' | '/wallet' | '/api/health'
+  id:
+    | '__root__'
+    | '/'
+    | '/demo'
+    | '/merchant'
+    | '/privacy'
+    | '/wallet'
+    | '/api/health'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -76,11 +98,19 @@ export interface RootRouteChildren {
   DemoRoute: typeof DemoRoute
   MerchantRoute: typeof MerchantRoute
   PrivacyRoute: typeof PrivacyRoute
+  WalletRoute: typeof WalletRoute
   ApiHealthRoute: typeof ApiHealthRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/wallet': {
+      id: '/wallet'
+      path: '/wallet'
+      fullPath: '/wallet'
+      preLoaderRoute: typeof WalletRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/privacy': {
       id: '/privacy'
       path: '/privacy'
@@ -124,6 +154,7 @@ const rootRouteChildren: RootRouteChildren = {
   DemoRoute: DemoRoute,
   MerchantRoute: MerchantRoute,
   PrivacyRoute: PrivacyRoute,
+  WalletRoute: WalletRoute,
   ApiHealthRoute: ApiHealthRoute,
 }
 export const routeTree = rootRouteImport
