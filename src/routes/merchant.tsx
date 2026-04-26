@@ -973,10 +973,47 @@ function Merchant() {
                     <button
                       onClick={exportOfferPdf}
                       disabled={exportingPdf}
-                      className="ml-auto rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated disabled:opacity-60"
+                      aria-busy={exportingPdf}
+                      className="ml-auto inline-flex items-center gap-1.5 rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {exportingPdf ? "Exporting…" : "⬇ Export receipt PDF"}
+                      {exportingPdf ? (
+                        <>
+                          <span
+                            className="h-3 w-3 animate-spin rounded-full border-2 border-brand-foreground/40 border-t-brand-foreground"
+                            aria-hidden="true"
+                          />
+                          <span>Generating PDF…</span>
+                        </>
+                      ) : (
+                        <>⬇ Export receipt PDF</>
+                      )}
                     </button>
+                  </div>
+                  {/* PDF export preferences (persisted) */}
+                  <div className="mt-3 rounded-md border border-dashed border-border bg-secondary/30 px-3 py-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">PDF receipt sections</p>
+                    <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5 text-[11px]">
+                      <PdfToggle
+                        label="Why now"
+                        checked={pdfPrefs.includeWhyNow}
+                        onChange={(v) => setPdfPrefs({ ...pdfPrefs, includeWhyNow: v })}
+                      />
+                      <PdfToggle
+                        label="Context summary"
+                        checked={pdfPrefs.includeContext}
+                        onChange={(v) => setPdfPrefs({ ...pdfPrefs, includeContext: v })}
+                      />
+                      <PdfToggle
+                        label="Merchant rules"
+                        checked={pdfPrefs.includeRules}
+                        onChange={(v) => setPdfPrefs({ ...pdfPrefs, includeRules: v })}
+                      />
+                      <PdfToggle
+                        label="Your actions"
+                        checked={pdfPrefs.includeActions}
+                        onChange={(v) => setPdfPrefs({ ...pdfPrefs, includeActions: v })}
+                      />
+                    </div>
                   </div>
                 </div>
               ) : (
