@@ -302,7 +302,37 @@ export type LiveContextResult = {
     overpass: "ran" | "skipped" | "failed" | "fallback";
     intent: "ran" | "skipped";
   };
+  // TTL metadata so the client can schedule a refresh ~30s before expiry
+  // instead of polling on a fixed interval.
+  cached: boolean;
+  cacheAgeMs: number;
+  ttlMs: number;
+  expiresAt: number;
 };
+
+// In-memory TTL cache for the live context. Lives for the lifetime of the
+// server worker — a "soft" cache that means consecutive renders within the
+// TTL skip Open-Meteo / Nominatim / Overpass calls. The client refreshes
+// 30 s before expiry so the user never sees stale weather/density.
+const CONTEXT_TTL_MS = 5 * 60 * 1000; // 5 minutes
+type CacheEntry = { storedAt: number; result: LiveContextResult };
+const contextCache = new Map<string, CacheEntry>();
+const MAX_CACHE_ENTRIES = 32;
+
+function cacheKey(d: LiveContextInput): string {
+  const lat = Math.round(d.lat * 1000) / 1000;
+  const lon = Math.round(d.lon * 1000) / 1000;
+  const c = d.consent ?? {};
+  return [
+    lat,
+    lon,
+    d.radiusM ?? 400,
+    d.privacyMode ? 1 : 0,
+    c.location === false ? 0 : 1,
+    c.weather === false ? 0 : 1,
+    c.movement === false ? 0 : 1,
+  ].join("|");
+}
 
 /**
  * Pure handler — exported so tests can invoke it directly without going
@@ -310,6 +340,18 @@ export type LiveContextResult = {
  * a thin shell that calls this function with the parsed input.
  */
 export async function computeLiveContext(data: LiveContextInput): Promise<LiveContextResult> {
+    const key = cacheKey(data);
+    const cached = contextCache.get(key);
+    if (cached && Date.now() - cached.storedAt < CONTEXT_TTL_MS) {
+      const ageMs = Date.now() - cached.storedAt;
+      return {
+        ...cached.result,
+        cached: true,
+        cacheAgeMs: ageMs,
+        ttlMs: CONTEXT_TTL_MS,
+        expiresAt: cached.storedAt + CONTEXT_TTL_MS,
+      };
+    }
     const { lat, lon, radiusM = 400, privacyMode = false, consent } = data;
     // Default to "all on" so existing callers don't break. Each flag, if false,
     // disables the corresponding context input on the server.
@@ -444,7 +486,7 @@ export async function computeLiveContext(data: LiveContextInput): Promise<LiveCo
       // no-op storage; ensure no lat/lon in returned payload
     }
 
-    return {
+    const result: LiveContextResult = {
       context,
       resolvedCity: city,
       locality,
@@ -453,7 +495,18 @@ export async function computeLiveContext(data: LiveContextInput): Promise<LiveCo
       densitySignals: merchantsRes.densitySignals,
       consentApplied: { location: allowLocation, weather: allowWeather, movement: allowMovement },
       requestStatus,
+      cached: false,
+      cacheAgeMs: 0,
+      ttlMs: CONTEXT_TTL_MS,
+      expiresAt: Date.now() + CONTEXT_TTL_MS,
     };
+    // Evict oldest if cache is full
+    if (contextCache.size >= MAX_CACHE_ENTRIES) {
+      const firstKey = contextCache.keys().next().value;
+      if (firstKey) contextCache.delete(firstKey);
+    }
+    contextCache.set(key, { storedAt: Date.now(), result });
+    return result;
 }
 
 export const fetchLiveContext = createServerFn({ method: "POST" })
