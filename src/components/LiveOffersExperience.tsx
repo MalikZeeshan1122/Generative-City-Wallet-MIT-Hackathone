@@ -961,28 +961,43 @@ export function LiveOffersExperience() {
 
         {/* Debug drawer — exact context inputs + cache + skips per attempt. */}
         <div className="mt-4">
-          <button
-            type="button"
-            onClick={() => setDebugOpen((v) => !v)}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
-            aria-expanded={debugOpen}
-          >
-            🪲 {debugOpen ? "Hide debug" : "Show debug"}
-            <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
-              {debugLog.length}
-            </span>
-            {contextCacheHit !== null && (
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                  contextCacheHit ? "bg-success/15 text-success" : "bg-brand-soft text-brand"
-                }`}
-              >
-                {contextCacheHit ? "cache hit" : "cache miss"}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDebugOpen((v) => !v)}
+              className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+              aria-expanded={debugOpen}
+            >
+              🪲 {debugOpen ? "Hide debug" : "Show debug"}
+              <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
+                {debugLog.length}
               </span>
-            )}
-          </button>
+              {contextCacheHit !== null && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                    contextCacheHit ? "bg-success/15 text-success" : "bg-brand-soft text-brand"
+                  }`}
+                >
+                  {contextCacheHit ? "cache hit" : "cache miss"}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleClearGeocodeCache}
+              disabled={clearingCache || isWorking}
+              title="Drop the server-side live-context cache so the next request re-runs reverse geocoding"
+              className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-60"
+            >
+              🧹 {clearingCache ? "Clearing…" : "Clear geocode cache"}
+            </button>
+          </div>
           {debugOpen && (
-            <DebugDrawer entries={debugLog} onClear={() => { clearDebugLog(); setDebugLog([]); }} />
+            <DebugDrawer
+              entries={debugLog}
+              geocoding={geocoding}
+              onClear={() => { clearDebugLog(); setDebugLog([]); }}
+            />
           )}
         </div>
 
