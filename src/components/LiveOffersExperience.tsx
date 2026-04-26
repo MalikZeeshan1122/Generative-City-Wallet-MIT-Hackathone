@@ -56,6 +56,13 @@ function emojiFor(condition: CityContext["condition"], itemHint?: string): strin
   return "✨";
 }
 
+function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
 export function LiveOffersExperience() {
   const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [context, setContext] = useState<CityContext | null>(null);
@@ -607,10 +614,14 @@ function OfferCard({
   liveOffer,
   context,
   onDismiss,
+  onClaim,
+  onSave,
 }: {
   liveOffer: LiveOffer;
   context: CityContext | null;
   onDismiss: () => void;
+  onClaim: () => void;
+  onSave: () => void;
 }) {
   const { offer, merchant } = liveOffer;
   const emoji = emojiFor(context?.condition ?? "warm", offer.itemName);
@@ -637,20 +648,61 @@ function OfferCard({
           <span className="font-display text-base font-semibold text-foreground">€{offer.priceAfter.toFixed(2)}</span>
           <span className="ml-2 text-xs text-muted-foreground line-through">€{offer.priceBefore.toFixed(2)}</span>
         </div>
-        <button
-          onClick={() => {
-            toast.success(`Claimed at ${merchant.name}`, {
-              description: `Show this to staff. Valid for ${offer.validForMinutes} min.`,
-            });
-            onDismiss();
-          }}
-          className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95"
-        >
-          {offer.cta || "Claim"}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onSave}
+            className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-secondary"
+            title="Save to wallet"
+          >
+            👛 Save
+          </button>
+          <button
+            onClick={() => {
+              onClaim();
+              onDismiss();
+            }}
+            className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated hover:opacity-95"
+          >
+            {offer.cta || "Claim"}
+          </button>
+        </div>
       </div>
       <p className="mt-3 text-[10px] text-muted-foreground/80">{offer.reason}</p>
     </div>
+  );
+}
+
+function HistoryRow({
+  item,
+  onReclaim,
+}: {
+  item: StoredOffer;
+  onReclaim: () => void;
+}) {
+  const when = new Date(item.generatedAt);
+  return (
+    <li className="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <p className="truncate font-display text-sm font-semibold text-foreground">
+          {item.offer.emoji ? `${item.offer.emoji} ` : ""}{item.offer.headline}
+        </p>
+        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+          {item.merchant.name} · {item.merchant.distanceM}m · −{item.offer.discountPct}%
+          {item.city ? ` · ${item.city}` : ""}
+        </p>
+      </div>
+      <div className="flex shrink-0 items-center gap-3">
+        <span className="text-[11px] text-muted-foreground">
+          {when.toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" })}
+        </span>
+        <button
+          onClick={onReclaim}
+          className="rounded-md bg-gradient-brand px-2.5 py-1 text-[11px] font-semibold text-brand-foreground shadow-elevated"
+        >
+          Re-claim
+        </button>
+      </div>
+    </li>
   );
 }
 
