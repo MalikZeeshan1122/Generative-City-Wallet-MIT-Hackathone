@@ -191,8 +191,15 @@ export const getMerchantStats = createServerFn({ method: "POST" })
       .gte("occurred_at", since)
       .order("occurred_at", { ascending: false })
       .limit(2000);
-    if (data.merchantName) q = q.eq("merchant_name", data.merchantName);
-    const { data: events } = await q;
+    const { data: rawEvents } = await q;
+    // Fuzzy match on merchant name so geocoded variants (e.g. "Café Müller"
+    // vs "Cafe Mueller") group under the same dashboard merchant.
+    const target = data.merchantName ? normalizeMerchantName(data.merchantName) : "";
+    const events = target
+      ? (rawEvents ?? []).filter(
+          (e) => normalizeMerchantName(e.merchant_name as string | null) === target
+        )
+      : rawEvents ?? [];
 
     const byHour: Record<string, { shown: number; accepted: number; redeemed: number }> = {};
     let shown = 0;
@@ -223,9 +230,13 @@ export const getMerchantStats = createServerFn({ method: "POST" })
       .eq("status", "redeemed")
       .gte("redeemed_at", since)
       .limit(500);
-    if (data.merchantName) q2 = q2.eq("merchant_name", data.merchantName);
-    const { data: redeemedOffers } = await q2;
-    const revenue = (redeemedOffers ?? []).reduce((sum, r) => {
+    const { data: rawRedeemed } = await q2;
+    const redeemedOffers = target
+      ? (rawRedeemed ?? []).filter(
+          (r) => normalizeMerchantName(r.merchant_name as string | null) === target
+        )
+      : rawRedeemed ?? [];
+    const revenue = redeemedOffers.reduce((sum, r) => {
       const o = r.offer as { priceAfter?: number } | null;
       return sum + (o?.priceAfter ?? 0);
     }, 0);
