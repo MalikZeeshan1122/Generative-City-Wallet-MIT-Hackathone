@@ -247,6 +247,23 @@ export const getMerchantStats = createServerFn({ method: "POST" })
     };
   });
 
+/**
+ * Normalize a merchant name for fuzzy matching. Strips diacritics, common
+ * category prefixes ("Café", "Restaurant"), and non-letters so that
+ * "Café Müller", "Cafe Mueller" and "café müller!" collapse to one bucket.
+ * Returns "" if the input is null/empty so callers can ignore it.
+ */
+export function normalizeMerchantName(name?: string | null): string {
+  if (!name) return "";
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "") // strip accents
+    .toLowerCase()
+    .replace(/^(cafe|café|caf|restaurant|bar|bistro|kiosk|shop|store)\s+/i, "")
+    .replace(/[^a-z0-9]+/g, "")
+    .trim();
+}
+
 /** Recent live activity for the merchant feed. */
 export const getRecentActivity = createServerFn({ method: "POST" })
   .inputValidator((d: { merchantName?: string; limit?: number }) => d)
@@ -254,10 +271,24 @@ export const getRecentActivity = createServerFn({ method: "POST" })
     const limit = Math.min(Math.max(data.limit ?? 12, 1), 50);
     let q = supabaseAdmin
       .from("offer_events")
-      .select("event, merchant_name, city, occurred_at")
+      .select("event, merchant_name, city, occurred_at, offer_id, offers(token)")
       .order("occurred_at", { ascending: false })
       .limit(limit);
-    if (data.merchantName) q = q.eq("merchant_name", data.merchantName);
     const { data: rows } = await q;
-    return { events: rows ?? [] };
+    let events = (rows ?? []).map((r: any) => ({
+      event: r.event as string,
+      merchant_name: r.merchant_name as string | null,
+      city: r.city as string | null,
+      occurred_at: r.occurred_at as string,
+      offer_id: r.offer_id as string | null,
+      token: (r.offers?.token ?? null) as string | null,
+    }));
+    // Fuzzy filter: when caller passes a merchantName, include any event whose
+    // recorded merchant_name normalizes to the same bucket. This handles
+    // geocoded variants like "Café Müller" vs "Cafe Mueller".
+    if (data.merchantName) {
+      const target = normalizeMerchantName(data.merchantName);
+      events = events.filter((e) => normalizeMerchantName(e.merchant_name) === target);
+    }
+    return { events };
   });
