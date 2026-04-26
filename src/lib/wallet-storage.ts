@@ -43,6 +43,51 @@ export function setConsentKey(k: ConsentKey, v: boolean) {
   setConsent({ ...getConsent(), [k]: v });
 }
 
+// ===== Live request status (per consent-gated request) =====
+// This is a transient, in-memory snapshot of "what did the latest run do?".
+// We persist it in localStorage so the Privacy panel can show a per-toggle
+// indicator (running / ran / skipped / failed / fallback) without prop-drilling
+// through the offer pipeline.
+export type RequestKey = "weather" | "geocoding" | "overpass" | "intent";
+export type RequestPhase = "idle" | "running" | "ran" | "skipped" | "failed" | "fallback";
+export type RequestStatus = Record<RequestKey, RequestPhase>;
+
+const REQUEST_STATUS_KEY = "citywallet:requestStatus:v1";
+
+export const DEFAULT_REQUEST_STATUS: RequestStatus = {
+  weather: "idle",
+  geocoding: "idle",
+  overpass: "idle",
+  intent: "idle",
+};
+
+export function getRequestStatus(): RequestStatus {
+  if (typeof window === "undefined") return DEFAULT_REQUEST_STATUS;
+  try {
+    const raw = window.localStorage.getItem(REQUEST_STATUS_KEY);
+    if (!raw) return DEFAULT_REQUEST_STATUS;
+    return { ...DEFAULT_REQUEST_STATUS, ...JSON.parse(raw) } as RequestStatus;
+  } catch {
+    return DEFAULT_REQUEST_STATUS;
+  }
+}
+
+export function setRequestStatus(next: RequestStatus) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(REQUEST_STATUS_KEY, JSON.stringify(next));
+    window.dispatchEvent(
+      new CustomEvent("citywallet:storage", { detail: { key: REQUEST_STATUS_KEY } })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function patchRequestStatus(patch: Partial<RequestStatus>) {
+  setRequestStatus({ ...getRequestStatus(), ...patch });
+}
+
 export type StoredOffer = {
   id: string;
   offer: GeneratedOffer;
