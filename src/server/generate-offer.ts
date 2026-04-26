@@ -1,5 +1,23 @@
 import { createServerFn } from "@tanstack/react-start";
 import type { CityContext, MerchantRule, GeneratedOffer } from "@/lib/context-types";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
+
+async function logServerEvent(
+  level: "info" | "warn" | "error",
+  message: string,
+  details?: Record<string, unknown>
+) {
+  try {
+    await supabaseAdmin.from("event_logs").insert({
+      source: "offer-generation",
+      level,
+      message: message.slice(0, 1000),
+      details: (details ?? null) as never,
+    });
+  } catch (e) {
+    console.error("[offer-generation] logEvent failed", e);
+  }
+}
 
 const FALLBACK = (ctx: CityContext, rule: MerchantRule): GeneratedOffer => {
   const discount = Math.min(rule.maxDiscountPct, 15);
@@ -25,6 +43,10 @@ export const generateOffer = createServerFn({ method: "POST" })
     const { context, rule } = data;
     const apiKey = process.env.LOVABLE_API_KEY;
     if (!apiKey) {
+      await logServerEvent("warn", "Falling back: LOVABLE_API_KEY missing", {
+        city: context.city,
+        merchant: context.nearbyMerchant?.name,
+      });
       return { offer: FALLBACK(context, rule), source: "fallback-no-key" as const };
     }
 
@@ -103,13 +125,24 @@ Generate the perfect offer for this exact moment.`;
       });
 
       if (!res.ok) {
+        const body = await res.text().catch(() => "");
+        await logServerEvent("error", `AI gateway responded ${res.status}`, {
+          status: res.status,
+          bodyPreview: body.slice(0, 500),
+          city: context.city,
+        });
         if (res.status === 429) return { offer: FALLBACK(context, rule), source: "rate-limited" as const };
         if (res.status === 402) return { offer: FALLBACK(context, rule), source: "credits" as const };
         return { offer: FALLBACK(context, rule), source: "ai-error" as const };
       }
       const json = await res.json();
       const args = json.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
-      if (!args) return { offer: FALLBACK(context, rule), source: "no-tool-call" as const };
+      if (!args) {
+        await logServerEvent("warn", "AI returned no tool call — using fallback", {
+          city: context.city,
+        });
+        return { offer: FALLBACK(context, rule), source: "no-tool-call" as const };
+      }
       const parsed = JSON.parse(args) as GeneratedOffer;
       // Clamp discount to merchant guardrails
       parsed.discountPct = Math.max(5, Math.min(rule.maxDiscountPct, Math.round(parsed.discountPct)));
@@ -117,6 +150,10 @@ Generate the perfect offer for this exact moment.`;
       return { offer: parsed, source: "ai" as const };
     } catch (e) {
       console.error("generateOffer error", e);
+      await logServerEvent("error", "generateOffer threw", {
+        error: e instanceof Error ? e.message : String(e),
+        city: context.city,
+      });
       return { offer: FALLBACK(context, rule), source: "exception" as const };
     }
   });

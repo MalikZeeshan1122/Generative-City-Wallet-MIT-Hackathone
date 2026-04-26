@@ -12,6 +12,46 @@ import {
 } from "@/lib/context-types";
 import { generateOffer } from "@/server/generate-offer";
 import { fetchLiveContext } from "@/server/live-context";
+import { logEvent } from "@/server/log-event";
+import { z } from "zod";
+
+/* ===== Input validation schemas (defence in depth — also runs server-side via the offer fn) ===== */
+const merchantRuleSchema = z.object({
+  goal: z.string().trim().min(1, "Goal is required").max(120),
+  maxDiscountPct: z
+    .number({ invalid_type_error: "Max discount must be a number" })
+    .int("Max discount must be a whole number")
+    .min(5, "Discount must be at least 5%")
+    .max(40, "Discount cannot exceed 40%"),
+  itemHint: z.string().trim().max(120, "Item hint must be 120 characters or fewer").optional().or(z.literal("")),
+  toneHint: z.enum(["warm", "playful", "factual"]),
+});
+
+const placeSchema = z.object({
+  city: z.string().trim().min(1, "City is required").max(80, "City must be 80 characters or fewer"),
+  locality: z.string().trim().max(80, "Neighborhood must be 80 characters or fewer").optional().or(z.literal("")),
+});
+
+function fireAndForgetLog(
+  level: "info" | "warn" | "error",
+  source: string,
+  message: string,
+  details?: Record<string, unknown>
+) {
+  // Don't await — never block UI on telemetry. Swallow all errors.
+  try {
+    void logEvent({
+      data: {
+        source,
+        level,
+        message,
+        details,
+        route: typeof window !== "undefined" ? window.location.pathname : undefined,
+        userAgent: typeof navigator !== "undefined" ? navigator.userAgent : undefined,
+      },
+    }).catch(() => {});
+  } catch { /* noop */ }
+}
 
 type SearchParams = {
   city?: string;
@@ -230,6 +270,45 @@ function Merchant() {
   const persistedPdfPrefs = useMemo(loadPdfPrefs, []);
   const [pdfPrefs, setPdfPrefs] = useState<PdfPrefs>(persistedPdfPrefs);
 
+  // Field-level validation errors (Zod messages, keyed by field name)
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // Place-edit errors
+  const [placeErrors, setPlaceErrors] = useState<{ city?: string; locality?: string }>({});
+
+  function validateRule(): boolean {
+    const res = merchantRuleSchema.safeParse({
+      goal,
+      maxDiscountPct: maxDiscount,
+      itemHint: item,
+      toneHint: tone,
+    });
+    if (res.success) {
+      setFieldErrors({});
+      return true;
+    }
+    const errs: Record<string, string> = {};
+    for (const issue of res.error.issues) {
+      const k = String(issue.path[0] ?? "form");
+      if (!errs[k]) errs[k] = issue.message;
+    }
+    setFieldErrors(errs);
+    log("error", `Validation failed · ${Object.values(errs).join(" · ")}`);
+    return false;
+  }
+
+  function validatePlace(): boolean {
+    const res = placeSchema.safeParse({ city: cityDraft, locality: localityDraft });
+    if (res.success) { setPlaceErrors({}); return true; }
+    const errs: { city?: string; locality?: string } = {};
+    for (const issue of res.error.issues) {
+      const k = String(issue.path[0] ?? "form") as "city" | "locality";
+      if (!errs[k]) errs[k] = issue.message;
+    }
+    setPlaceErrors(errs);
+    log("error", `Place validation failed · ${Object.values(errs).join(" · ")}`);
+    return false;
+  }
+
   // Persist PDF prefs whenever they change
   useEffect(() => { savePdfPrefs(pdfPrefs); }, [pdfPrefs]);
 
@@ -250,6 +329,12 @@ function Merchant() {
   const rule: MerchantRule = { goal, maxDiscountPct: maxDiscount, itemHint: item, toneHint: tone };
 
   async function generateForContext(next: CityContext) {
+    if (!validateRule()) {
+      toast.error("Fix validation errors before generating", {
+        description: "Check the Rules & goals form for highlighted fields.",
+      });
+      return;
+    }
     setOfferLoading(true);
     log("info", "Generating offer with current context…");
     try {
@@ -257,8 +342,21 @@ function Merchant() {
       setOffer(res.offer);
       setOfferSource(res.source);
       log("ok", `Offer generated · source: ${res.source} · −${res.offer.discountPct}% on ${res.offer.itemName}`);
+      if (res.source !== "ai") {
+        // Non-AI source = some kind of fallback — surface it for diagnosis.
+        fireAndForgetLog("warn", "offer-generation", `Used fallback source: ${res.source}`, {
+          city: next.city,
+          merchant: next.nearbyMerchant?.name,
+          source: res.source,
+        });
+      }
     } catch (e: any) {
-      log("error", `Offer generation failed: ${e?.message ?? "unknown error"}`);
+      const msg = e?.message ?? "unknown error";
+      log("error", `Offer generation failed: ${msg}`);
+      fireAndForgetLog("error", "offer-generation", "Client-side offer call threw", {
+        error: msg, city: next.city,
+      });
+      toast.error("Couldn't generate offer", { description: msg });
     } finally {
       setOfferLoading(false);
     }
@@ -410,6 +508,7 @@ function Merchant() {
         if (err.code === err.PERMISSION_DENIED) {
           setLocStatus("denied");
           log("warn", "User denied location permission.");
+          fireAndForgetLog("warn", "geolocation", "Permission denied", { code: err.code });
         } else {
           const friendly =
             err.code === err.TIMEOUT
@@ -420,6 +519,9 @@ function Merchant() {
           setLocError(friendly);
           setLocStatus("error");
           log("error", `Geolocation error (code ${err.code}): ${err.message}`);
+          fireAndForgetLog("error", "geolocation", `Geolocation error code ${err.code}`, {
+            code: err.code, message: err.message,
+          });
         }
       },
       { enableHighAccuracy: false, timeout: 30000, maximumAge: 5 * 60_000 }
@@ -504,6 +606,10 @@ function Merchant() {
   }
 
   function applyManualPlace() {
+    if (!validatePlace()) {
+      toast.error("Fix place errors", { description: "Check the highlighted fields." });
+      return;
+    }
     const next: CityContext = { ...ctx, city: cityDraft || ctx.city, locality: localityDraft || undefined };
     setCtx(next);
     setEditingPlace(false);
@@ -862,8 +968,10 @@ function Merchant() {
               setEditingPlace(false);
               setCityDraft(ctx.city);
               setLocalityDraft(ctx.locality ?? "");
+              setPlaceErrors({});
             }}
             isLive={locStatus === "ready"}
+            placeErrors={placeErrors}
           />
         </section>
 
@@ -893,20 +1001,42 @@ function Merchant() {
 
             <div className="mt-5 space-y-4">
               <Field label="Goal">
-                <select value={goal} onChange={(e) => setGoal(e.target.value)} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm">
+                <select
+                  value={goal}
+                  onChange={(e) => { setGoal(e.target.value); if (fieldErrors.goal) setFieldErrors({ ...fieldErrors, goal: "" }); }}
+                  aria-invalid={!!fieldErrors.goal}
+                  aria-describedby={fieldErrors.goal ? "goal-error" : undefined}
+                  className={`w-full rounded-md border bg-background px-3 py-2 text-sm ${fieldErrors.goal ? "border-destructive" : "border-border"}`}
+                >
                   <option>Fill quiet lunch hour</option>
                   <option>Move surplus inventory before close</option>
                   <option>Drive first-time visitors</option>
                   <option>Reward returning customers</option>
                 </select>
+                {fieldErrors.goal && <p id="goal-error" role="alert" className="mt-1 text-[11px] text-destructive">{fieldErrors.goal}</p>}
               </Field>
 
               <Field label={`Max discount: ${maxDiscount}%`}>
-                <input type="range" min={5} max={40} value={maxDiscount} onChange={(e) => setMaxDiscount(+e.target.value)} className="w-full accent-[oklch(0.55_0.22_262)]" />
+                <input
+                  type="range" min={5} max={40} value={maxDiscount}
+                  onChange={(e) => setMaxDiscount(+e.target.value)}
+                  aria-invalid={!!fieldErrors.maxDiscountPct}
+                  aria-describedby={fieldErrors.maxDiscountPct ? "maxd-error" : undefined}
+                  className="w-full accent-[oklch(0.55_0.22_262)]"
+                />
+                {fieldErrors.maxDiscountPct && <p id="maxd-error" role="alert" className="mt-1 text-[11px] text-destructive">{fieldErrors.maxDiscountPct}</p>}
               </Field>
 
               <Field label="Item hint (optional)">
-                <input value={item} onChange={(e) => setItem(e.target.value)} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm" />
+                <input
+                  value={item}
+                  onChange={(e) => { setItem(e.target.value); if (fieldErrors.itemHint) setFieldErrors({ ...fieldErrors, itemHint: "" }); }}
+                  maxLength={120}
+                  aria-invalid={!!fieldErrors.itemHint}
+                  aria-describedby={fieldErrors.itemHint ? "item-error" : undefined}
+                  className={`w-full rounded-md border bg-background px-3 py-2 text-sm ${fieldErrors.itemHint ? "border-destructive" : "border-border"}`}
+                />
+                {fieldErrors.itemHint && <p id="item-error" role="alert" className="mt-1 text-[11px] text-destructive">{fieldErrors.itemHint}</p>}
               </Field>
 
               <Field label="Tone">
@@ -1634,6 +1764,7 @@ function ContextCard({
   onApply,
   onCancel,
   isLive,
+  placeErrors,
 }: {
   ctx: CityContext;
   editing: boolean;
@@ -1645,6 +1776,7 @@ function ContextCard({
   onApply: () => void;
   onCancel: () => void;
   isLive: boolean;
+  placeErrors: { city?: string; locality?: string };
 }) {
   return (
     <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
@@ -1681,17 +1813,25 @@ function ContextCard({
             <input
               value={cityDraft}
               onChange={(e) => setCityDraft(e.target.value)}
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              maxLength={80}
+              aria-invalid={!!placeErrors.city}
+              aria-describedby={placeErrors.city ? "city-error" : undefined}
+              className={`w-full rounded-md border bg-background px-3 py-2 text-sm ${placeErrors.city ? "border-destructive" : "border-border"}`}
               placeholder="e.g. Stuttgart"
             />
+            {placeErrors.city && <p id="city-error" role="alert" className="mt-1 text-[11px] text-destructive">{placeErrors.city}</p>}
           </Field>
           <Field label="Neighborhood (optional)">
             <input
               value={localityDraft}
               onChange={(e) => setLocalityDraft(e.target.value)}
-              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+              maxLength={80}
+              aria-invalid={!!placeErrors.locality}
+              aria-describedby={placeErrors.locality ? "loc-error" : undefined}
+              className={`w-full rounded-md border bg-background px-3 py-2 text-sm ${placeErrors.locality ? "border-destructive" : "border-border"}`}
               placeholder="e.g. Mitte"
             />
+            {placeErrors.locality && <p id="loc-error" role="alert" className="mt-1 text-[11px] text-destructive">{placeErrors.locality}</p>}
           </Field>
           <div className="flex gap-2">
             <button onClick={onApply} className="flex-1 rounded-lg bg-gradient-brand px-3 py-2 text-sm font-semibold text-brand-foreground">Apply &amp; regenerate</button>
