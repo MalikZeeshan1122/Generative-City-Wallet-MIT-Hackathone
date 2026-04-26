@@ -330,12 +330,14 @@ function ConsentRow({
   onToggle,
   title,
   hint,
+  requests = [],
 }: {
   k: ConsentKey;
   checked: boolean;
   onToggle: () => void;
   title: string;
   hint: string;
+  requests?: { key: string; label: string; phase: RequestPhase }[];
 }) {
   return (
     <button
@@ -351,6 +353,21 @@ function ConsentRow({
       <div className="min-w-0">
         <p className="text-sm font-semibold text-foreground">{title}</p>
         <p className="mt-1 text-xs text-muted-foreground">{hint}</p>
+        {requests.length > 0 && (
+          <ul className="mt-2 flex flex-wrap gap-1.5">
+            {requests.map((r) => (
+              <li
+                key={r.key}
+                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-mono ${phaseClasses(r.phase)}`}
+                title={`${r.label}: ${phaseLabel(r.phase)}`}
+              >
+                <PhaseDot phase={r.phase} />
+                <span>{r.label}</span>
+                <span className="opacity-70">· {phaseLabel(r.phase)}</span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
       <span
         className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
@@ -365,6 +382,46 @@ function ConsentRow({
       </span>
     </button>
   );
+}
+
+function phaseLabel(p: RequestPhase): string {
+  switch (p) {
+    case "running": return "running…";
+    case "ran": return "ran";
+    case "skipped": return "skipped";
+    case "failed": return "failed";
+    case "fallback": return "fallback";
+    case "idle":
+    default: return "idle";
+  }
+}
+
+function phaseClasses(p: RequestPhase): string {
+  switch (p) {
+    case "running":
+      return "border-blue-500/40 bg-blue-500/10 text-blue-300";
+    case "ran":
+      return "border-emerald-500/40 bg-emerald-500/10 text-emerald-300";
+    case "skipped":
+      return "border-border bg-muted text-muted-foreground line-through";
+    case "failed":
+      return "border-rose-500/40 bg-rose-500/10 text-rose-300";
+    case "fallback":
+      return "border-amber-500/40 bg-amber-500/10 text-amber-300";
+    case "idle":
+    default:
+      return "border-border bg-background text-muted-foreground";
+  }
+}
+
+function PhaseDot({ phase }: { phase: RequestPhase }) {
+  const base = "inline-block h-1.5 w-1.5 rounded-full";
+  if (phase === "running") return <span className={`${base} bg-blue-400 animate-pulse`} />;
+  if (phase === "ran") return <span className={`${base} bg-emerald-400`} />;
+  if (phase === "skipped") return <span className={`${base} bg-muted-foreground/50`} />;
+  if (phase === "failed") return <span className={`${base} bg-rose-400`} />;
+  if (phase === "fallback") return <span className={`${base} bg-amber-400`} />;
+  return <span className={`${base} bg-muted-foreground/30`} />;
 }
 
 function Principle({ title, ref, body }: { title: string; ref: string; body: string }) {
