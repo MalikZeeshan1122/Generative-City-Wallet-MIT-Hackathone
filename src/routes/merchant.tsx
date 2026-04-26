@@ -93,6 +93,63 @@ function makeSyntheticMerchants(seedCity: string, radius: number): NearbyMerchan
   }).sort((a, b) => a.distanceM - b.distanceM);
 }
 
+/* ===== Walking helpers (avg pace ~5 km/h = ~83 m/min) ===== */
+const WALK_M_PER_MIN = 83;
+function formatDistance(m: number): string {
+  if (m < 1000) return `${m}m`;
+  return `${(m / 1000).toFixed(m < 10000 ? 1 : 0)}km`;
+}
+function formatWalkTime(m: number): string {
+  const mins = m / WALK_M_PER_MIN;
+  if (mins < 1) return "<1 min walk";
+  if (mins < 60) return `~${Math.round(mins)} min walk`;
+  const h = Math.floor(mins / 60);
+  const rem = Math.round(mins % 60);
+  return `~${h}h ${rem}m walk`;
+}
+
+/* ===== localStorage persistence ===== */
+const PREFS_KEY = "city-wallet:merchant-prefs:v1";
+const ANALYTICS_KEY = "city-wallet:merchant-analytics:v1";
+
+type StoredPrefs = {
+  radius?: number;
+  privacyMode?: boolean;
+  lastMerchant?: { id: string; name: string; category: string; distanceM: number; transactionDensity: number } | null;
+};
+
+function loadPrefs(): StoredPrefs {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(PREFS_KEY);
+    return raw ? (JSON.parse(raw) as StoredPrefs) : {};
+  } catch {
+    return {};
+  }
+}
+function savePrefs(p: StoredPrefs) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(PREFS_KEY, JSON.stringify(p)); } catch { /* quota / private mode */ }
+}
+
+/* ===== Action analytics ===== */
+type MerchantStat = { name: string; category: string; regenerated: number; accepted: number; dismissed: number };
+type Analytics = Record<string, MerchantStat>;
+
+function loadAnalytics(): Analytics {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(ANALYTICS_KEY);
+    return raw ? (JSON.parse(raw) as Analytics) : {};
+  } catch {
+    return {};
+  }
+}
+function saveAnalytics(a: Analytics) {
+  if (typeof window === "undefined") return;
+  try { window.localStorage.setItem(ANALYTICS_KEY, JSON.stringify(a)); } catch { /* ignore */ }
+}
+
 function Merchant() {
   const search = useSearch({ from: "/merchant" });
 
