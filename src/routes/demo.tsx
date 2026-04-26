@@ -10,6 +10,7 @@ import {
   type MerchantRule,
 } from "@/lib/context-types";
 import { generateOffer } from "@/server/generate-offer";
+import { fetchLiveContext } from "@/server/live-context";
 
 export const Route = createFileRoute("/demo")({
   head: () => ({
@@ -32,6 +33,9 @@ function Demo() {
   const [source, setSource] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [stage, setStage] = useState<Stage>("idle");
+  const [locating, setLocating] = useState(false);
+  const [locError, setLocError] = useState<string>("");
+  const [liveBadge, setLiveBadge] = useState<string>("");
 
   const compositeState = useMemo(() => describeState(ctx), [ctx]);
 
@@ -46,6 +50,35 @@ function Demo() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function useMyLocation() {
+    setLocError("");
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setLocError("Geolocation is not available in this browser.");
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const { latitude, longitude } = pos.coords;
+          const res = await fetchLiveContext({ data: { lat: latitude, lon: longitude } });
+          setCtx(res.context);
+          setLiveBadge(`${res.resolvedCity}${res.locality ? " · " + res.locality : ""}`);
+          await regenerate(res.context);
+        } catch (e: any) {
+          setLocError(e?.message ?? "Failed to fetch live context.");
+        } finally {
+          setLocating(false);
+        }
+      },
+      (err) => {
+        setLocating(false);
+        setLocError(err.message || "Location permission denied.");
+      },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60_000 }
+    );
   }
 
   useEffect(() => {
@@ -77,6 +110,22 @@ function Demo() {
           {/* CONTEXT PANEL */}
           <aside className="space-y-4">
             <Panel title="Context Sensing Layer" subtitle="Live signals">
+              <div className="mb-3">
+                <button
+                  onClick={useMyLocation}
+                  disabled={locating || loading}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-brand/40 bg-brand-soft/40 px-3 py-2 text-sm font-semibold text-brand transition hover:bg-brand-soft/60 disabled:opacity-60"
+                >
+                  <span>📍</span>
+                  {locating ? "Locating & generating…" : "Use my live location"}
+                </button>
+                {liveBadge && (
+                  <p className="mt-1.5 text-[10px] uppercase tracking-widest text-success">Live · {liveBadge}</p>
+                )}
+                {locError && (
+                  <p className="mt-1.5 text-[10px] text-destructive">{locError}</p>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 <SignalChip icon="🌡" label="Temperature" value={`${ctx.tempC}°C`} />
                 <SignalChip icon="☁" label="Condition" value={ctx.condition} />
