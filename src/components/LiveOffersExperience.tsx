@@ -75,6 +75,7 @@ export function LiveOffersExperience() {
   const [lastCoords, setLastCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [lastRunAt, setLastRunAt] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  const [floatingCollapsed, setFloatingCollapsed] = useState(false);
   const cancelRef = useRef(0);
 
   // Hydrate privacy mode + history from localStorage (client only)
@@ -322,7 +323,8 @@ export function LiveOffersExperience() {
           <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground shadow-card">
               <span className="h-2 w-2 rounded-full bg-success animate-pulse-ring" aria-hidden />
-              Live · uses your real location, weather & nearby cafés
+              <span className="hidden sm:inline">Live · uses your real location, weather & nearby cafés</span>
+              <span className="sm:hidden">Live · location + weather</span>
             </div>
             <h2 className="mt-3 font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
               {status.kind === "ready" || status.kind === "generating" || status.kind === "fetching-context"
@@ -333,24 +335,24 @@ export function LiveOffersExperience() {
               We detect your context — temperature, time of day, real cafés around you — and the AI writes a brand-new offer for each one. Cards pop up as they're ready.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             <button
               onClick={requestGeolocation}
               disabled={isWorking}
-              className="inline-flex items-center gap-2 rounded-lg bg-gradient-brand px-4 py-2 text-sm font-medium text-brand-foreground shadow-elevated transition hover:opacity-95 disabled:opacity-60"
+              className="col-span-2 inline-flex items-center justify-center gap-2 rounded-lg bg-gradient-brand px-4 py-2.5 text-sm font-medium text-brand-foreground shadow-elevated transition hover:opacity-95 active:scale-[0.98] disabled:opacity-60 sm:col-span-1 sm:py-2"
             >
               {isWorking ? "Loading…" : "📍 Use my location"}
             </button>
             <button
               onClick={() => setShowMapPicker((v) => !v)}
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition hover:bg-secondary"
+              className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground transition hover:bg-secondary active:scale-[0.98] sm:py-2"
               aria-pressed={showMapPicker}
             >
               🗺️ {showMapPicker ? "Hide map" : "Pick on map"}
             </button>
             <button
               onClick={togglePrivacy}
-              className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition ${
+              className={`inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition active:scale-[0.98] sm:py-2 ${
                 privacyMode
                   ? "border-success/40 bg-success/10 text-success hover:bg-success/15"
                   : "border-border bg-card text-foreground hover:bg-secondary"
@@ -358,11 +360,12 @@ export function LiveOffersExperience() {
               aria-pressed={privacyMode}
               title="Toggle anonymized live context"
             >
-              {privacyMode ? "🛡️ Anonymized: on" : "🛡️ Anonymized: off"}
+              <span className="sm:hidden">🛡️ {privacyMode ? "On" : "Off"}</span>
+              <span className="hidden sm:inline">{privacyMode ? "🛡️ Anonymized: on" : "🛡️ Anonymized: off"}</span>
             </button>
             <Link
               to="/demo"
-              className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition hover:bg-secondary"
+              className="col-span-2 inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-sm font-medium text-foreground transition hover:bg-secondary active:scale-[0.98] sm:col-span-1 sm:py-2"
             >
               Full demo →
             </Link>
@@ -370,7 +373,7 @@ export function LiveOffersExperience() {
         </div>
 
         {/* Status / context strip */}
-        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-6 grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
           <StatusCard
             label="Status"
             value={
@@ -401,11 +404,12 @@ export function LiveOffersExperience() {
 
         {/* Auto-refresh + privacy explainer strip */}
         {(lastRunAt || privacyMode) && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card/80 px-4 py-2 text-[11px] text-muted-foreground">
+          <div className="mt-4 flex flex-col gap-2 rounded-xl border border-border bg-card/80 px-3 py-2 text-[11px] text-muted-foreground sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-4">
             <div className="flex items-center gap-2">
               <span className="inline-flex h-2 w-2 rounded-full bg-success animate-pulse-ring" aria-hidden />
               <span>
-                Auto-refresh every 10 min
+                <span className="hidden sm:inline">Auto-refresh every 10 min</span>
+                <span className="sm:hidden">Auto-refresh 10 min</span>
                 {nextRefreshInMs !== null && (
                   <>
                     {" · next in "}
@@ -416,7 +420,8 @@ export function LiveOffersExperience() {
             </div>
             {privacyMode && (
               <span className="text-success">
-                🛡️ Anonymized · only weather, time & nearby café names are used. No coordinates returned.
+                <span className="hidden sm:inline">🛡️ Anonymized · only weather, time & nearby café names are used. No coordinates returned.</span>
+                <span className="sm:hidden">🛡️ Anonymized mode active</span>
               </span>
             )}
           </div>
