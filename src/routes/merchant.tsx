@@ -111,6 +111,27 @@ type MerchantsStatus = "idle" | "loading" | "ready" | "empty" | "failed" | "synt
 type LogLevel = "info" | "ok" | "warn" | "error";
 type LogEntry = { id: number; ts: number; level: LogLevel; msg: string };
 
+/* ===== Offer history + error tracking types ===== */
+type OfferHistoryEntry = {
+  id: number;
+  ts: number;
+  offer: GeneratedOffer;
+  source: string;
+  merchantName: string;
+  merchantCategory: string;
+  city: string;
+  rule: MerchantRule;
+};
+
+type FailureSource = "validation" | "offer-generation" | "live-context" | "merchants" | "geolocation";
+type Failure = {
+  id: number;
+  ts: number;
+  source: FailureSource;
+  message: string;
+  retry?: () => void;
+};
+
 const RADIUS_PRESETS = [100, 300, 800, 1500] as const;
 
 const SYNTHETIC_NAMES = [
