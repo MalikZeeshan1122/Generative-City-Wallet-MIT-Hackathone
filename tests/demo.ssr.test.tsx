@@ -10,7 +10,8 @@
  */
 import * as React from "react";
 import { renderToString } from "react-dom/server";
-import { Route as DemoRoute } from "../src/routes/demo";
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { getRouter } from "../src/router";
 
 function fail(msg: string): never {
   console.error("\n[demo.ssr.test] FAIL:", msg);
@@ -21,12 +22,17 @@ function assert(cond: unknown, msg: string) {
   if (!cond) fail(msg);
 }
 
-const Demo = (DemoRoute as any).options?.component as React.ComponentType<unknown>;
-assert(typeof Demo === "function", "Route.options.component must be a function");
+const router = getRouter();
+router.update({
+  history: createMemoryHistory({ initialEntries: ["/demo"] }),
+});
+
+await router.load();
+assert(!router.state.matches.some((m) => m.status === "error"), "Router failed to load /demo");
 
 let html = "";
 try {
-  html = renderToString(React.createElement(Demo));
+  html = renderToString(React.createElement(RouterProvider as any, { router }));
 } catch (e) {
   const err = e as Error;
   fail(`renderToString threw: ${err.name}: ${err.message}\n${err.stack ?? ""}`);
