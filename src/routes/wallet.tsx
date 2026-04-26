@@ -110,14 +110,24 @@ function WalletCard({ item, onRemove }: { item: StoredOffer; onRemove: () => voi
           <span className="ml-2 text-xs text-muted-foreground line-through">€{o.priceBefore.toFixed(2)}</span>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => {
-              toast.success(`Show this to staff at ${item.merchant.name}`);
-            }}
-            className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated"
-          >
-            Redeem
-          </button>
+          {item.token ? (
+            <Link
+              to="/redeem/$token"
+              params={{ token: item.token }}
+              className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated active:scale-[0.98]"
+            >
+              Show QR →
+            </Link>
+          ) : (
+            <button
+              onClick={() => {
+                toast.success(`Show this to staff at ${item.merchant.name}`);
+              }}
+              className="rounded-md bg-gradient-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground shadow-elevated"
+            >
+              Redeem
+            </button>
+          )}
           <button
             onClick={onRemove}
             className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-secondary"
