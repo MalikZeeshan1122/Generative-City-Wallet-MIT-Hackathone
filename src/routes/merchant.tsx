@@ -1177,7 +1177,11 @@ function Merchant() {
             </div>
 
             {/* ACTIONS ANALYTICS PANEL */}
-            <ActionsAnalyticsPanel analytics={analytics} onClear={clearAnalytics} />
+            <ActionsAnalyticsPanel
+              analytics={analytics}
+              onClear={clearAnalytics}
+              selectedKey={currentMerchantKey()}
+            />
 
             <div className="rounded-2xl border border-border bg-card p-6 shadow-card">
               <div className="flex items-baseline justify-between">
@@ -1323,7 +1327,15 @@ function Pill({ label, value }: { label: string; value: string }) {
 
 /* === Actions analytics panel === */
 
-function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; onClear: () => void }) {
+function ActionsAnalyticsPanel({
+  analytics,
+  onClear,
+  selectedKey,
+}: {
+  analytics: Analytics;
+  onClear: () => void;
+  selectedKey: string;
+}) {
   const rows = Object.entries(analytics)
     .map(([id, s]) => {
       const shown = s.regenerated + s.accepted + s.dismissed;
@@ -1331,7 +1343,12 @@ function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; o
       const acceptRate = decided > 0 ? s.accepted / decided : 0;
       return { id, ...s, shown, decided, acceptRate };
     })
-    .sort((a, b) => b.shown - a.shown);
+    .sort((a, b) => {
+      // Pin selected merchant to top, then sort by total shown
+      if (a.id === selectedKey && b.id !== selectedKey) return -1;
+      if (b.id === selectedKey && a.id !== selectedKey) return 1;
+      return b.shown - a.shown;
+    });
 
   const totals = rows.reduce(
     (acc, r) => ({
@@ -1371,12 +1388,16 @@ function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; o
             <MiniStat label="Regenerated" value={String(totals.regenerated)} />
             <MiniStat label="Accepted" value={String(totals.accepted)} tone="success" />
             <MiniStat label="Dismissed" value={String(totals.dismissed)} tone="muted" />
-            <MiniStat label="Overall accept rate" value={`${Math.round(overallRate * 100)}%`} tone="brand" />
+            <MiniStat
+              label={`Overall accept rate (${totalDecided} ${totalDecided === 1 ? "decision" : "decisions"})`}
+              value={totalDecided > 0 ? `${Math.round(overallRate * 100)}%` : "—"}
+              tone="brand"
+            />
           </div>
 
-          <div className="mt-5 overflow-hidden rounded-lg border border-border">
+          <div className="mt-5 max-h-80 overflow-auto rounded-lg border border-border">
             <table className="w-full text-sm">
-              <thead className="bg-secondary/40 text-[10px] uppercase tracking-widest text-muted-foreground">
+              <thead className="sticky top-0 z-10 bg-secondary/80 text-[10px] uppercase tracking-widest text-muted-foreground backdrop-blur">
                 <tr>
                   <th className="px-3 py-2 text-left font-medium">Merchant</th>
                   <th className="px-3 py-2 text-right font-medium">Regen</th>
@@ -1387,9 +1408,16 @@ function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; o
               </thead>
               <tbody className="divide-y divide-border">
                 {rows.map((r) => (
-                  <tr key={r.id}>
+                  <tr key={r.id} className={r.id === selectedKey ? "bg-brand-soft/30" : ""}>
                     <td className="px-3 py-2">
-                      <p className="font-medium">{r.name}</p>
+                      <p className="font-medium">
+                        {r.name}
+                        {r.id === selectedKey && (
+                          <span className="ml-2 rounded-full bg-brand/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-widest text-brand">
+                            selected
+                          </span>
+                        )}
+                      </p>
                       <p className="text-[11px] text-muted-foreground capitalize">{r.category}</p>
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums">{r.regenerated}</td>
@@ -1417,6 +1445,9 @@ function ActionsAnalyticsPanel({ analytics, onClear }: { analytics: Analytics; o
               </tbody>
             </table>
           </div>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            Showing all {rows.length} {rows.length === 1 ? "merchant" : "merchants"} · scroll to see more.
+          </p>
         </>
       )}
     </div>
