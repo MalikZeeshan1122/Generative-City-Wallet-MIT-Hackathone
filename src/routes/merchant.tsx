@@ -1482,7 +1482,7 @@ function Merchant() {
               compareIds={compareIds}
               onToggleCompare={toggleCompare}
               onClear={clearHistory}
-              onShare={(o) => {
+              onShare={(o: GeneratedOffer) => {
                 // Re-use the share helper but for an arbitrary historical offer.
                 const text = buildOfferShareText(o);
                 if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
